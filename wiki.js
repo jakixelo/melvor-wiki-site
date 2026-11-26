@@ -16,7 +16,7 @@ const pColor = p => `var(--p${Math.max(0, (CFG.players || []).indexOf(p)) % 5})`
 const who = p => `<span class="who" style="color:${pColor(p)}">${esc(p)}</span>`;
 const human = k => String(k).replace(/^\$/, "").replace(/^Base(?=[A-Z])/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const cleanText = s => String(s || "").replace(/\[img[^\]]*\]\S+\s*/g, "").replace(/\[\/?[a-z]+(=[^\]]*)?\]/gi, "").trim();
+const cleanText = s => String(s || "").replace(/^(?:[A-Za-z0-9_]+\.){2,}([A-Za-z0-9_]+):\s*/, "").replace(/\[img[^\]]*\]\S+\s*/g, "").replace(/\[\/?[a-z]+(=[^\]]*)?\]/gi, "").trim();
 const KIND_LABEL = {
   FishingRecipe: "Fishing spots", MiningRecipe: "Rocks", WoodcuttingRecipe: "Trees", ThievingRecipe: "Thieving targets",
   CookingRecipe: "Cooking recipes", FarmingRecipe: "Crops", GrainMillRecipe: "Grain mill", FiremakingRecipe: "Logs to burn",
@@ -482,7 +482,7 @@ function entryPage(id) {
   ${e.unlocked ? "" : `<div class="msg">🔒 <b>Locked.</b> The game shows this but nobody has unlocked it yet. Requirements: ${reqHtml(e)}</div>`}
   ${d.Description ? `<p><i>${esc(cleanText(d.Description))}</i></p>` : ""}
   ${e.effects?.length && e.kind !== "AgilityCourse" ? `<h2>Effects</h2><ul>${e.effects.map(t => `<li><b>${effectLink(t)}</b></li>`).join("")}</ul>` : ""}
-  ${d.Paths?.length ? `<h2>Paths &amp; obstacles</h2>${d.Paths.map(p => `<h3>${esc(p.Path || "Path")}</h3><table class="wt"><tr><th>#</th><th>Obstacle</th><th>Technique</th><th class="n">Difficulty</th><th class="n">Time</th><th>Bonuses</th></tr>${(p.Obstacles || []).map((o, i) => `<tr><td class="n">${i + 1}</td><td>${esc(o.DisplayName || "")}${o.IsTrap ? " <span class='pill'>trap</span>" : ""}</td><td>${o.Technique ? val(o.Technique) : ""}</td><td class="n">${o.Difficulty ?? ""}</td><td class="n">${o.BaseInterval ? secs(o.BaseInterval) : ""}</td><td>${(o.$effects || []).map(t => effectLink(cleanText(t))).join("<br>")}</td></tr>`).join("")}</table>`).join("")}` : ""}
+  ${d.Paths?.length ? `<h2>Paths &amp; obstacles</h2>${d.Paths.map(p => `<h3>${esc(p.Path || "Path")}</h3><table class="wt"><tr><th>#</th><th>Obstacle</th><th>Technique</th><th class="n">Difficulty</th><th class="n">Time</th><th>Bonuses</th></tr>${(p.Obstacles || []).map((o, i) => `<tr><td class="n">${i + 1}</td><td>${esc(o.DisplayName || `Obstacle ${i + 1}`)}${o.IsTrap ? " <span class='pill'>trap</span>" : ""}</td><td>${o.Technique ? val(o.Technique) : ""}</td><td class="n">${o.Difficulty ?? ""}</td><td class="n">${o.BaseInterval ? secs(o.BaseInterval) : ""}</td><td>${(o.$effects || []).map(t => effectLink(cleanText(t))).join("<br>")}</td></tr>`).join("")}</table>`).join("")}` : ""}
   ${gives.length ? `<h2>${e.kind === "Quest" ? "Rewards" : e.kind === "Dungeon" ? "Rewards" : "Gives"}</h2>${refTable(gives, e)}` : ""}
   ${needs.length ? `<h2>Needs</h2>${refTable(needs, e)}` : ""}
   ${enemies.length ? `<h2>Monsters</h2><ul class="cols">${enemies.map(m => `<li>${monsterLink(m)}</li>`).join("")}</ul>` : ""}
