@@ -24,6 +24,7 @@ const KIND_LABEL = {
   HuntingAnimal: "Animals", RanchingAnimal: "Animals", RanchingAnimalVariant: "Animal variants", HerblorePotionGroup: "Potion groups",
   Enemy: "Monsters", CombatArea: "Combat areas", Dungeon: "Dungeons", Quest: "Quests", FishingLocation: "Fishing areas",
   ThievingLocation: "Thieving areas", RecipeCategory: "Categories",
+  AstrologyNode: "Constellation nodes", AgilityCourse: "Courses", Pet: "Pets",
 };
 const NOISE_KINDS = new Set(["RecipeCategory", "FishingLocation", "ThievingLocation", "HerblorePotionGroup", "RanchingAnimalVariant"]);
 
@@ -166,7 +167,7 @@ function effectsOf(data) {
   })(data, 0);
   return [...new Set(out.filter(Boolean))];
 }
-const effectKey = t => t.replace(/[+\-−]?\s*\d[\d.,]*\s*(%|x|×|s\b|ms\b)?/gi, " ").replace(/\s+/g, " ").replace(/^[\s:,.]+|[\s:,.]+$/g, "").replace(/^(of|by)\s+/i, "").replace(/^./, c => c.toUpperCase());
+const effectKey = t => t.replace(/^[^:+\-\d%]{2,40}:\s*(?=[+\-−\d])/, "").replace(/[+\-−]?\s*\d[\d.,]*\s*(%|x|×|s\b|ms\b)?/gi, " ").replace(/\s+/g, " ").replace(/^[\s:,.]+|[\s:,.]+$/g, "").replace(/^(of|by)\s+/i, "").replace(/^./, c => c.toUpperCase());
 const effectValue = t => { const m = t.match(/([+\-−]?)\s*(\d[\d.,]*)/); return m ? parseFloat((m[1] === "-" || m[1] === "−" ? "-" : "") + m[2].replace(/,/g, "")) : null; };
 function buildEffects() {
   const effects = {};
@@ -480,6 +481,8 @@ function entryPage(id) {
   </table>
   ${e.unlocked ? "" : `<div class="msg">🔒 <b>Locked.</b> The game shows this but nobody has unlocked it yet. Requirements: ${reqHtml(e)}</div>`}
   ${d.Description ? `<p><i>${esc(cleanText(d.Description))}</i></p>` : ""}
+  ${e.effects?.length && e.kind !== "AgilityCourse" ? `<h2>Effects</h2><ul>${e.effects.map(t => `<li><b>${effectLink(t)}</b></li>`).join("")}</ul>` : ""}
+  ${d.Paths?.length ? `<h2>Paths &amp; obstacles</h2>${d.Paths.map(p => `<h3>${esc(p.Path || "Path")}</h3><table class="wt"><tr><th>#</th><th>Obstacle</th><th>Technique</th><th class="n">Difficulty</th><th class="n">Time</th><th>Bonuses</th></tr>${(p.Obstacles || []).map((o, i) => `<tr><td class="n">${i + 1}</td><td>${esc(o.DisplayName || "")}${o.IsTrap ? " <span class='pill'>trap</span>" : ""}</td><td>${o.Technique ? val(o.Technique) : ""}</td><td class="n">${o.Difficulty ?? ""}</td><td class="n">${o.BaseInterval ? secs(o.BaseInterval) : ""}</td><td>${(o.$effects || []).map(t => effectLink(cleanText(t))).join("<br>")}</td></tr>`).join("")}</table>`).join("")}` : ""}
   ${gives.length ? `<h2>${e.kind === "Quest" ? "Rewards" : e.kind === "Dungeon" ? "Rewards" : "Gives"}</h2>${refTable(gives, e)}` : ""}
   ${needs.length ? `<h2>Needs</h2>${refTable(needs, e)}` : ""}
   ${enemies.length ? `<h2>Monsters</h2><ul class="cols">${enemies.map(m => `<li>${monsterLink(m)}</li>`).join("")}</ul>` : ""}
