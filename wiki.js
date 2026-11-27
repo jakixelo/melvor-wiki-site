@@ -25,8 +25,15 @@ const KIND_LABEL = {
   Enemy: "Monsters", CombatArea: "Combat areas", Dungeon: "Dungeons", Quest: "Quests", FishingLocation: "Fishing areas",
   ThievingLocation: "Thieving areas", RecipeCategory: "Categories",
   AstrologyNode: "Constellation nodes", AgilityCourse: "Courses", Pet: "Pets",
+  ShopPurchase: "Shop purchases", ItemUpgrade: "Item upgrades", MagicSpell: "Spells", Prayer: "Prayers", Imbuement: "Imbuements",
+  SlayerMaster: "Slayer masters", MasteryGuildBonus: "Mastery guild bonuses", RareBonusesEvent: "Rare events",
+  ThievingDistraction: "Distractions", ThievingHeistBonus: "Heist bonuses", FiremakingBonfire: "Bonfires", FiremakingEvent: "Events",
+  FarmingPlot: "Plots", HuntingAnimalSpecies: "Species", HuntingLocation: "Hunting grounds", AstrologyObservationEvent: "Observations",
+  AstrologyTableEvent: "Events", AstrologyItemEvent: "Events", AstrologyBonusesEvent: "Events", RanchingLand: "Land", RanchingEnclosure: "Enclosures",
+  RanchingEnclosureUpgrade: "Enclosure upgrades", GrainMill: "Grain mill",
 };
-const NOISE_KINDS = new Set(["RecipeCategory", "FishingLocation", "ThievingLocation", "HerblorePotionGroup", "RanchingAnimalVariant"]);
+const NOISE_KINDS = new Set(["RecipeCategory", "FishingLocation", "ThievingLocation", "HerblorePotionGroup", "RanchingAnimalVariant",
+  "ShopCategory", "MasteryGuildCategory", "FarmingCategory", "FarmingMillCategory", "QuestCategory", "RanchingCategory", "SpellBook", "AgilityLocation"]);
 
 // ------------------------------------------------------------------ theme & menu
 try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
@@ -135,6 +142,11 @@ function build() {
   // Every item reference inside the game data: where items come from and where they are used, with chances.
   const uses = {};
   for (const e of Object.values(world)) {
+    // Some game objects have no name of their own (item upgrades...): name them after what they produce.
+    if (/^[A-Za-z]+:/.test(e.name)) {
+      const out = e.data ? itemRefs(e).find(r => r.role === "gives") : null;
+      e.name = out ? `${out.name}${e.kind === "ItemUpgrade" ? " (upgrade)" : ""}` : e.name.split(":")[1].replace(/([a-z])([A-Z])/g, "$1 $2");
+    }
     if (!e.data) continue;
     for (const r of itemRefs(e)) {
       names[r.id] ??= r.name;
