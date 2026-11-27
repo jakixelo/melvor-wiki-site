@@ -634,7 +634,7 @@ function groupOverview() {
     const found = Object.keys(d.items || {}).length;
     return `<div class="pcard" style="--pc:${pColor(p)}"><div class="ph-row">${who(p)}<span class="k">${esc(d.character || "")}</span><span class="k" style="margin-left:auto">${ago(d.updated)}</span></div>
       <div class="pnow"><span class="k">Doing right now</span><div>${d.now ? nowActionsHtml(d) : "<span class='k'>unknown (older mod version)</span>"}</div>${[nowFarmingSummary(d), nowRanchingSummary(d)].filter(Boolean).map(s => `<div class="k">${s}</div>`).join("")}</div>
-      <div class="pgrid"><div><b>${fmt(lvl)}</b><span>total level</span></div><div><b>${fmt(found)}</b><span>items found</span></div><div><b>${kills != null ? fmt(kills) : "—"}</b><span>monsters killed</span></div><div><b>${play != null ? fmtStat("Playtime", play) : "—"}</b><span>played</span></div></div>
+      <div class="pgrid"><div><b>${fmt(lvl)}</b><span>total level</span></div><div><b>${fmt(found)}</b><span>items found</span></div><div><b>${kills != null ? fmt(kills) : "—"}</b><span>monsters killed</span></div><div title="The game's own Total Playtime: time since the character was created, including offline progress — not the same as Steam's playtime"><b>${play != null ? fmtStat("Playtime", play) : "—"}</b><span>in-game time (incl. offline)</span></div></div>
       ${comp != null ? `<div class="k" style="font-size:12px;margin-top:6px">Item completion ${pct(comp)}</div><div class="bar"><i style="width:${comp * 100}%;background:${pColor(p)}"></i></div>` : ""}</div>`;
   };
   return `<h2>The group</h2><div class="pcards">${ps.map(card).join("")}</div>`;
