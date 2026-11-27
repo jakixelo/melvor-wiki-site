@@ -403,7 +403,7 @@ function mainPage() {
   for (const c of Object.values(W.cats)) if (!["Comes from", "Used in", "Custom"].includes(c.group)) (groups[c.group] ??= []).push(c);
   const order = ["Item kinds", "Equipment slots", "Weapon types", "Toolbelt slots"];
   const unlocked = Object.values(W.world).filter(e => e.unlocked && !NOISE_KINDS.has(e.kind)).length;
-  return header(esc(CFG.title || "Melvor Wiki"), `A wiki of everything <b>we</b> have discovered — written automatically while we play.`) + `
+  return header(esc(CFG.title || "Melvor Tracker"), `A wiki of everything <b>we</b> have discovered — written automatically while we play.`) + `
   <div class="stats"><div><b>${n(W.items)}</b><span>items found</span></div><div><b>${W.visibleEnemies.size}</b><span>monsters seen</span></div><div><b>${unlocked}</b><span>spots &amp; recipes unlocked</span></div><div><b>${Object.values(W.world).filter(e => e.kind === "Quest").length}</b><span>quests known</span></div><div><b>${Object.keys(W.players).length}</b><span>players reporting</span></div></div>
   <div class="portal">
     <section><h3>Skills</h3><ul>${Object.keys(W.skills).sort().map(s => `<li>${skillLink(s)}</li>`).join("") || "<li class='empty'>none yet</li>"}</ul></section>
@@ -735,7 +735,7 @@ function linkify(html) {
 // ------------------------------------------------------------------ sidebar, search box, sorting, sign-in
 function sidebar(kind, arg) {
   const on = (k, a) => kind === k && (a === undefined || a === arg) ? "on" : "";
-  $("#side").innerHTML = `<a class="logo" href="#/">${esc(CFG.title || "Melvor Wiki")}<small>Only what we've discovered</small></a>
+  $("#side").innerHTML = `<a class="logo" href="#/">${esc(CFG.title || "Melvor Tracker")}<small>Only what we've discovered</small></a>
   <a class="${on("")}" href="#/">Main page</a><a class="${on("recent")}" href="#/recent">Recent changes</a><a href="#" id="random">Random page</a>
   <h4>Browse</h4><a class="${on("items")}" href="#/items">All items</a><a class="${on("monsters")}" href="#/monsters">Monsters</a><a class="${on("areas")}" href="#/areas">Areas &amp; dungeons</a><a class="${on("quests")}" href="#/quests">Quests</a><a class="${on("effects")}" href="#/effects">Effects &amp; bonuses</a><a class="${on("light")}" href="#/light">Darkness &amp; light</a><a class="${on("categories")}" href="#/categories">All categories</a>
   <h4>Skills</h4>${Object.keys(W.skills).sort().map(s => `<a class="${on("skill", s)}" href="#/skill/${enc(s)}">${esc(s)}</a>`).join("")}
@@ -774,7 +774,7 @@ function sortable(table) {
 
 function signIn(msg) {
   $("#status").textContent = "Not signed in";
-  $("#side").innerHTML = `<a class="logo" href="#/">${esc(CFG.title || "Melvor Wiki")}<small>Only what we've discovered</small></a>`;
+  $("#side").innerHTML = `<a class="logo" href="#/">${esc(CFG.title || "Melvor Tracker")}<small>Only what we've discovered</small></a>`;
   $("#page").innerHTML = header("Sign in") + `<div class="msg"><b>${esc(msg || "This wiki lives in a private GitHub repository.")}</b><br>
     Paste your GitHub token for <code>${esc(CFG.repo)}</code> — the same one as in your mod's <code>config.json</code>. It is stored only in this browser.
     <input id="tok" type="password" placeholder="github_pat_…"><p><button class="btn primary" id="tokSave">Sign in</button></p></div>`;

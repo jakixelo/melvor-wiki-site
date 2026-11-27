@@ -1,6 +1,6 @@
 // Wiki settings. Edit, then run site/publish.ps1.
 window.WIKI_CONFIG = {
-  title: "Our Melvor Wiki",
+  title: "Melvor Tracker",
   repo: "jakixelo/melvor-wiki",  // the private GitHub repository with the data
   branch: "data",                // the branch the mod pushes to (notes are saved there too)
   players: ["jakub", "xoudusz", "friend2"], // the "player" names from each mod's config.json
