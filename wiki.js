@@ -148,6 +148,8 @@ function build() {
     if (/^(Other recipes|Artisan ?Action|ArtisanRecipe)$/.test(e.skill) || notContent.test(e.kind) || e.skill === e.kind) { delete world[id]; continue; }
     if (e.kind === "ItemUpgrade" && !(e.data?.RootItems || []).some(r => items[r.$ref])) delete world[id];
   }
+  // Skill/system pages only for what is left (no "ArtisanRecipe"-style leftovers from older data).
+  for (const s of Object.keys(skills)) if (!Object.keys(skills[s].by).length && !Object.values(world).some(e => e.skill === s)) delete skills[s];
 
   // Every item reference inside the game data: where items come from and where they are used, with chances.
   const uses = {};
@@ -188,8 +190,9 @@ function build() {
     for (const [id, it] of Object.entries(d.seen || {})) {
       if (items[id] || !shownByMenus.has(id)) continue;
       const m = seen[id] ??= { id, name: it.name, description: it.description, sellPrice: it.sellPrice, tags: it.tags || [], details: it.details, seenBy: [], notFound: true, by: {}, sources: new Set(), droppedBy: {}, createdBy: {}, usedIn: {} };
-      m.seenBy.push(p); m.details ??= it.details; m.description ??= it.description;
+      m.seenBy.push(p); (m.seenAt ??= {})[p] = it.firstSeen; m.details ??= it.details; m.description ??= it.description;
       names[id] ??= it.name;
+      feed.push({ when: it.firstSeen, p, type: "seen", id, name: it.name });
     }
   W.seen = seen;
 
@@ -384,6 +387,42 @@ const primitiveRows = (data, skip = []) => Object.entries(data || {}).filter(([k
   .map(([k, x]) => `<tr><th>${esc(human(k))}</th><td>${val(x, 0, k)}</td></tr>`).join("");
 const rawBox = o => o ? `<details class="raw"><summary>All game data</summary>${val(o)}</details>` : "";
 const foundBy = by => Object.entries(by).sort((a, b) => String(a[1].firstSeen).localeCompare(String(b[1].firstSeen))).map(([p, x]) => `${who(p)} <span class="k">${date(x.firstSeen)}</span>`).join(" ");
+// ------------------------------------------------------------------ who discovered what
+// Items: found (in the bank, with date) or spotted (listed in a menu the player has unlocked, with date and where).
+function discovery(id) {
+  const rows = [], it = W.items[id], s = W.seen?.[id];
+  if (it) for (const [p, x] of Object.entries(it.by)) rows.push({ p, how: "found", when: x.firstSeen, held: x.maxHeld });
+  if (s) for (const p of s.seenBy) rows.push({ p, how: "spotted", when: s.seenAt?.[p], where: spottedWhere(id, p) });
+  return rows.sort((a, b) => (a.how === b.how ? 0 : a.how === "found" ? -1 : 1) || String(a.when || "").localeCompare(String(b.when || "")));
+}
+const spottedWhere = (id, p) => [...new Set((W.uses[id] || []).filter(u => W.world[u.entry]?.unlockedBy.includes(p)).map(u => u.entry))];
+function whoShort(id) {
+  const d = discovery(id);
+  if (!d.length) return "<span class='k'>—</span>";
+  const f = d.filter(x => x.how === "found");
+  return f.length ? `<span class="k">found by</span> ${f.map(x => who(x.p)).join("")}` : `<span class="k">spotted by</span> ${d.map(x => who(x.p)).join("")}`;
+}
+// Monsters: fought (kills or Completion Log), or visible in an area/dungeon the player has unlocked.
+function monsterDiscovery(id) {
+  const rows = [], m = W.monsters[id], fought = new Set();
+  for (const [p, x] of Object.entries(m?.by || {})) if (x.kills || x.completed) { fought.add(p); rows.push({ p, how: "Fought it", kills: x.kills || 0, where: x.completed ? `first fought ${x.firstSeen ? date(x.firstSeen) : "before tracking"}` : "" }); }
+  const areas = Object.values(W.world).filter(a => a.unlocked && ["CombatArea", "Dungeon"].includes(a.kind) && JSON.stringify(a.data || {}).includes(`"$ref":"${id}"`));
+  for (const p of new Set(areas.flatMap(a => a.unlockedBy))) if (!fought.has(p))
+    rows.push({ p, how: "Can see it", kills: null, where: `in ${areas.filter(a => a.unlockedBy.includes(p)).map(a => entryLink(a.id)).join(", ")}` });
+  return rows;
+}
+function monsterWho(id) {
+  const d = monsterDiscovery(id), f = d.filter(x => x.how === "Fought it");
+  if (!d.length) return "<span class='k'>—</span>";
+  return f.length ? `<span class="k">fought by</span> ${f.map(x => who(x.p)).join("")}` : `<span class="k">seen by</span> ${d.map(x => who(x.p)).join("")}`;
+}
+const unlockedShort = e => e?.unlockedBy?.length ? `<span class="k">unlocked by</span> ${e.unlockedBy.map(who).join("")}` : "";
+function discoveryTable(id) {
+  const d = discovery(id);
+  if (!d.length) return "";
+  return `<h2>Discovered by</h2><table class="wt"><tr><th>Player</th><th>How</th><th>When</th><th>Details</th></tr>${d.map(x => `<tr><td>${who(x.p)}</td><td>${x.how === "found" ? "Found it" : "Spotted it in a menu"}</td><td>${x.when ? date(x.when) : x.how === "found" ? "before tracking" : ""}</td><td>${x.how === "found" ? `most held ${fmt(x.held)}` : x.where.length ? `in ${x.where.map(w => entryLink(w)).join(", ")}` : ""}</td></tr>`).join("")}</table>`;
+}
+
 const qtyChance = r => `${r.qty != null && r.qty !== 1 ? `×${esc(r.qty)} ` : ""}${r.chance != null ? `<span class="k">${pct(r.chance)}</span>` : ""}`;
 
 // ------------------------------------------------------------------ routing
@@ -441,9 +480,9 @@ function mainPage() {
 }
 
 function feedList(list) {
-  const verb = { item: "found", monster: "fought", activity: "started", area: "entered" };
+  const verb = { item: "found", seen: "spotted", monster: "fought", activity: "started", area: "entered" };
   if (!list.length) return `<p class="empty">Nothing yet — play a bit, the mod pushes every few minutes.</p>`;
-  return `<ul class="feed">${list.map(f => `<li>${who(f.p)} ${verb[f.type]} ${f.type === "item" ? itemLink(f.id) : f.type === "monster" ? monsterLink(f.id) : f.type === "activity" ? actLink(f.id) : esc(f.name)}<span class="t">${ago(f.when)}</span></li>`).join("")}</ul>`;
+  return `<ul class="feed">${list.map(f => `<li>${who(f.p)} ${verb[f.type]} ${f.type === "item" || f.type === "seen" ? itemLink(f.id) : f.type === "monster" ? monsterLink(f.id) : f.type === "activity" ? actLink(f.id) : esc(f.name)}<span class="t">${ago(f.when)}</span></li>`).join("")}</ul>`;
 }
 
 function itemPage(id) {
@@ -465,9 +504,10 @@ function itemPage(id) {
     ${it?.cats?.size ? `<tr><th>Type</th><td>${[...it.cats].map(catLink).join(", ")}</td></tr>` : ""}
     ${skillTagRows(d)}
     ${caps.map(c => `<tr><td colspan="2" class="sect">${esc(human(c.$type.replace(/Capability$/, "")))}</td></tr>${capabilityRows(c)}`).join("")}
+    <tr><th>Discovered by</th><td>${whoShort(id)}</td></tr>
     <tr><th>Item ID</th><td><code>${esc(id)}</code></td></tr>
   </table>
-  ${found ? `<p><b>${esc(name)}</b> was first found by ${foundBy(it.by)}.</p>` : `<p>Nobody has found <b>${esc(name)}</b> yet, but the game shows where it comes from.</p>`}
+  ${found ? `<p><b>${esc(name)}</b> was first found by ${foundBy(it.by)}.</p>` : it?.seenBy?.length ? `<p>Nobody has found <b>${esc(name)}</b> yet. It was first spotted by ${it.seenBy.map(p => `${who(p)} <span class="k">${date(it.seenAt?.[p])}</span>`).join(" ")} in a menu the game shows them.</p>` : `<p>Nobody has found <b>${esc(name)}</b> yet.</p>`}
   ${whatItDoes(d)}
   <h2>Where to get it</h2>
   ${gives.length ? `<table class="wt sortable"><tr><th>From</th><th>Skill</th><th class="n">Qty</th><th class="n">Chance</th><th>Requirements</th></tr>${gives.map(u => { const e = W.world[u.entry]; return `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td>${skillLink(e.skill)}</td><td class="n">${esc(u.qty ?? "")}</td><td class="n">${u.chance != null ? pct(u.chance) : ""}</td><td>${reqHtml(e)}</td></tr>`; }).join("")}</table>` : ""}
@@ -475,7 +515,7 @@ function itemPage(id) {
   ${sources.length ? `<h3>Arrived in our banks while</h3><ul>${sources.map(s => { const k = s.replace(": ", "|"); return `<li>${W.acts[k] ? actLink(k, s) : esc(s === "Other" ? "Other (shop, chests, farming, rewards…)" : s)}</li>`; }).join("")}</ul>` : ""}
   ${!gives.length && !drops.length && !sources.length ? `<p class="empty">Not recorded yet.</p>` : ""}
   ${needs.length ? `<h2>Used for</h2><table class="wt sortable"><tr><th>Recipe / activity</th><th>Skill</th><th class="n">Qty</th><th>Makes</th></tr>${needs.map(u => { const e = W.world[u.entry]; return `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td>${skillLink(e.skill)}</td><td class="n">${esc(u.qty ?? "")}</td><td>${itemRefs(e).filter(r => r.role === "gives").slice(0, 4).map(r => itemLink(r.id)).join(", ")}</td></tr>`; }).join("")}</table>` : ""}
-  ${found ? `<h2>Found by</h2><table class="wt"><tr><th>Player</th><th>First found</th><th class="n">Most held</th></tr>${Object.entries(it.by).map(([p, x]) => `<tr><td>${who(p)}</td><td>${x.firstSeen ? date(x.firstSeen) : "before tracking"}</td><td class="n">${fmt(x.maxHeld)}</td></tr>`).join("")}</table>` : ""}
+  ${discoveryTable(id)}
   ${notesBox(`item-${id}`)}${it ? catBox(it.cats, it.effects) : ""}`;
 }
 function skillTagRows(d) {
@@ -580,6 +620,7 @@ function monsterPage(id) {
     ${d.Levels ? `<tr><td colspan="2" class="sect">Levels</td></tr>${Object.entries(d.Levels).map(([k, v]) => `<tr><th>${esc(k.split(":")[1])}</th><td>${v}</td></tr>`).join("")}` : ""}
     ${stats.length ? `<tr><td colspan="2" class="sect">Stats</td></tr>${stats.map(s => `<tr><th>${esc(s.Stat?.name)}</th><td>${s.Stat?.$ref?.endsWith("AttackInterval") ? secs(s.Value) : fmt(s.Value)}</td></tr>`).join("")}` : ""}
     ${m ? `<tr><th>Kills (tracked)</th><td>${fmt(m.kills)}</td></tr>` : ""}
+    <tr><th>Discovered by</th><td>${monsterWho(id)}</td></tr>
   </table>
   ${areas.length ? `<p>Found in ${areas.map(a => entryLink(a.id)).join(", ")}.</p>` : ""}
   <h2>Drop table</h2>
@@ -587,7 +628,7 @@ function monsterPage(id) {
   ${seen.length ? `<h3>Drops we received</h3><table class="wt sortable"><tr><th>Item</th><th class="n">Received</th><th class="n">Per kill</th></tr>${seen.map(([i, q]) => `<tr><td>${itemLink(i)}</td><td class="n">${fmt(q)}</td><td class="n">${(q / Math.max(1, m.kills)).toFixed(3)}</td></tr>`).join("")}</table>` : ""}
   ${d.Attacks?.length ? `<h2>Attacks</h2>${val(d.Attacks)}` : ""}
   ${d.Passives?.length ? `<h2>Passives</h2>${val(d.Passives)}` : ""}
-  ${m ? `<h2>Kills</h2><table class="wt"><tr><th>Player</th><th class="n">Kills tracked</th><th>Killed before</th></tr>${Object.entries(m.by).map(([p, x]) => `<tr><td>${who(p)}</td><td class="n">${fmt(x.kills)}</td><td>${x.completed ? "yes" : ""}</td></tr>`).join("")}</table>` : ""}
+  <h2>Discovered by</h2><table class="wt"><tr><th>Player</th><th>How</th><th class="n">Kills tracked</th><th>Details</th></tr>${monsterDiscovery(id).map(x => `<tr><td>${who(x.p)}</td><td>${x.how}</td><td class="n">${x.kills != null ? fmt(x.kills) : ""}</td><td>${x.where}</td></tr>`).join("")}</table>
   ${notesBox(`monster-${id}`)}<div class="catbox"><b>Categories:</b> <a href="#/monsters">Monsters</a></div>`;
 }
 
@@ -628,7 +669,7 @@ const SHAPE_GROUPS = ["Item kinds", "Equipment slots", "Weapon types", "Toolbelt
 const shapeCats = it => [...(it.cats || [])].filter(c => SHAPE_GROUPS.includes(W.cats[c]?.group));
 function listPage(title, ids, intro) {
   const list = ids.map(i => W.items[i] || W.seen?.[i]).filter(Boolean).sort((a, b) => (a.notFound ? 1 : 0) - (b.notFound ? 1 : 0) || a.name.localeCompare(b.name));
-  return header(esc(title), intro) + (list.length ? `<table class="wt sortable"><tr><th>Item</th><th>Type</th><th>Bonuses</th><th>Where to get it</th><th class="n">Sells for</th><th>Found by</th></tr>${list.map(it => `<tr class="${it.notFound ? "locked" : ""}"><td>${itemLink(it.id)}</td><td>${shapeCats(it).slice(0, 3).map(catLink).join(", ")}</td><td>${(it.effects || []).filter(t => !/Attack Bonus|Defence Bonus/.test(t)).slice(0, 3).map(effectLink).join("<br>")}</td><td>${howToGet(it)}</td><td class="n">${it.sellPrice ? fmt(it.sellPrice) : ""}</td><td>${it.notFound ? "<span class='k'>not found yet</span>" : Object.keys(it.by).map(who).join("")}</td></tr>`).join("")}</table>` : `<p class="empty">Nothing discovered here yet.</p>`);
+  return header(esc(title), intro) + (list.length ? `<table class="wt sortable"><tr><th>Item</th><th>Type</th><th>Bonuses</th><th>Where to get it</th><th class="n">Sells for</th><th>Found by</th></tr>${list.map(it => `<tr class="${it.notFound ? "locked" : ""}"><td>${itemLink(it.id)}</td><td>${shapeCats(it).slice(0, 3).map(catLink).join(", ")}</td><td>${(it.effects || []).filter(t => !/Attack Bonus|Defence Bonus/.test(t)).slice(0, 3).map(effectLink).join("<br>")}</td><td>${howToGet(it)}</td><td class="n">${it.sellPrice ? fmt(it.sellPrice) : ""}</td><td>${whoShort(it.id)}</td></tr>`).join("")}</table>` : `<p class="empty">Nothing discovered here yet.</p>`);
 }
 function howToGet(it) {
   const parts = [];
@@ -643,7 +684,7 @@ function categoriesPage() {
 }
 function monstersPage() {
   const ids = [...W.visibleEnemies].sort((a, b) => monsterName(a).localeCompare(monsterName(b)));
-  return header("Monsters", "Every monster we have fought or can see in an unlocked area.") + `<table class="wt sortable"><tr><th>Monster</th><th class="n">Combat level</th><th class="n">HP</th><th>Style</th><th>Killed</th></tr>${ids.map(id => { const d = W.world[id]?.data || {}; return `<tr><td>${monsterLink(id)}</td><td class="n">${d.CombatLevel ?? ""}</td><td class="n">${d.BaseMaxHitpoints ? fmt(d.BaseMaxHitpoints) : ""}</td><td>${d.AvailableStyles ? val(d.AvailableStyles) : ""}</td><td>${W.monsters[id]?.completed || W.monsters[id]?.kills ? "✔" : ""}</td></tr>`; }).join("")}</table>`;
+  return header("Monsters", "Every monster we have fought or can see in an unlocked area.") + `<table class="wt sortable"><tr><th>Monster</th><th class="n">Combat level</th><th class="n">HP</th><th>Style</th><th>Discovered by</th></tr>${ids.map(id => { const d = W.world[id]?.data || {}; return `<tr><td>${monsterLink(id)}</td><td class="n">${d.CombatLevel ?? ""}</td><td class="n">${d.BaseMaxHitpoints ? fmt(d.BaseMaxHitpoints) : ""}</td><td>${d.AvailableStyles ? val(d.AvailableStyles) : ""}</td><td>${monsterWho(id)}</td></tr>`; }).join("")}</table>`;
 }
 function areasPage() {
   const list = Object.values(W.world).filter(e => ["CombatArea", "Dungeon"].includes(e.kind)).sort((a, b) => (a.kind.localeCompare(b.kind)) || a.name.localeCompare(b.name));
@@ -658,9 +699,9 @@ function lightPage() {
   return header("Darkness & light", "Some places are dark — you need enough light to fight or work there.") + `
   <h2>Dark places we know</h2>${dark.length ? `<table class="wt sortable"><tr><th>Place</th><th class="n">Darkness</th><th>Status</th></tr>${dark.map(e => `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td class="n"><span class="dark">${e.data.Darkness}</span></td><td>${e.unlocked ? "unlocked" : reqHtml(e)}</td></tr>`).join("")}</table>` : `<p class="empty">None of the places we can see are dark (yet).</p>`}
   ${lightReqs.length ? `<h2>Things that require light</h2><ul>${lightReqs.map(e => `<li>${entryLink(e.id)} — ${reqHtml(e)}</li>`).join("")}</ul>` : ""}
-  <h2>Light sources</h2>${rows.length ? `<table class="wt sortable"><tr><th>Source</th><th>Bonus</th><th class="n">Light</th><th>Where to get it</th><th>Status</th></tr>${rows.map(r => {
+  <h2>Light sources</h2>${rows.length ? `<table class="wt sortable"><tr><th>Source</th><th>Bonus</th><th class="n">Light</th><th>Where to get it</th><th>Discovered by</th></tr>${rows.map(r => {
       const it = r.type === "item" ? (W.items[r.id] || W.seen?.[r.id]) : null;
-      return `<tr class="${r.notFound ? "locked" : ""}"><td>${r.type === "item" ? itemLink(r.id) : entryLink(r.id)}</td><td>${esc(r.text)}</td><td class="n">${r.value ?? ""}</td><td>${it ? howToGet(it) : ""}</td><td>${r.notFound ? "not found yet" : r.type === "item" ? "found" : "unlocked"}</td></tr>`; }).join("")}</table>` : `<p class="empty">Nothing with a Light bonus is known yet.</p>`}
+      return `<tr class="${r.notFound ? "locked" : ""}"><td>${r.type === "item" ? itemLink(r.id) : entryLink(r.id)}</td><td>${esc(r.text)}</td><td class="n">${r.value ?? ""}</td><td>${it ? howToGet(it) : ""}</td><td>${r.type === "item" ? whoShort(r.id) : unlockedShort(W.world[r.id])}</td></tr>`; }).join("")}</table>` : `<p class="empty">Nothing with a Light bonus is known yet.</p>`}
   <p class="k" style="font-size:13px">Taken from the game's own bonus data: anything whose tooltip gives Light — items we have and items the game shows us.</p>${notesBox("light")}`;
 }
 function questsPage() {
@@ -692,9 +733,9 @@ function effectPage(key) {
   if (!e) return header(esc(key)) + `<p class="empty">Nothing we've found gives this yet.</p>`;
   const rows = [...e.rows].sort((a, b) => Math.abs(b.value ?? 0) - Math.abs(a.value ?? 0));
   return `<div class="tabs"><span>Effect</span></div>` + header(esc(e.name), `${rows.length} source${rows.length === 1 ? "" : "s"} we know`) +
-    `<table class="wt sortable"><tr><th>Source</th><th>Type</th><th>Effect</th><th class="n">Value</th><th>How to get it</th></tr>${rows.map(r => {
-      if (r.type === "item") { const it = W.items[r.id] || W.seen?.[r.id]; return `<tr class="${r.notFound ? "locked" : ""}"><td>${itemLink(r.id)}</td><td>${it ? shapeCats(it).filter(c => W.cats[c]?.group !== "Item kinds").map(catLink).join(", ") || "Item" : "Item"}</td><td>${esc(r.text)}</td><td class="n">${r.value ?? ""}</td><td>${it ? howToGet(it) : ""}</td></tr>`; }
-      const w = W.world[r.id]; return `<tr><td>${entryLink(r.id)}</td><td>${esc(w.skill)} · ${esc(KIND_LABEL[w.kind] || human(w.kind))}</td><td>${esc(r.text)}</td><td class="n">${r.value ?? ""}</td><td>${reqHtml(w)}</td></tr>`;
+    `<table class="wt sortable"><tr><th>Source</th><th>Type</th><th>Effect</th><th class="n">Value</th><th>How to get it</th><th>Discovered by</th></tr>${rows.map(r => {
+      if (r.type === "item") { const it = W.items[r.id] || W.seen?.[r.id]; return `<tr class="${r.notFound ? "locked" : ""}"><td>${itemLink(r.id)}</td><td>${it ? shapeCats(it).filter(c => W.cats[c]?.group !== "Item kinds").map(catLink).join(", ") || "Item" : "Item"}</td><td>${esc(r.text)}</td><td class="n">${r.value ?? ""}</td><td>${it ? howToGet(it) : ""}</td><td>${whoShort(r.id)}</td></tr>`; }
+      const w = W.world[r.id]; return `<tr><td>${entryLink(r.id)}</td><td>${esc(w.skill)} · ${esc(KIND_LABEL[w.kind] || human(w.kind))}</td><td>${esc(r.text)}</td><td class="n">${r.value ?? ""}</td><td>${reqHtml(w)}</td><td>${unlockedShort(w)}</td></tr>`;
     }).join("")}</table>${notesBox(`effect-${key}`)}`;
 }
 document.addEventListener("input", ev => {
