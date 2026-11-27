@@ -148,6 +148,17 @@ function build() {
   }
   for (const it of Object.values(items)) names[it.id] = it.name;
 
+  // Items the game shows us (in menus we can see) that nobody owns yet: their tooltip data, marked "not found yet".
+  const seen = {};
+  for (const [p, d] of Object.entries(W.players))
+    for (const [id, it] of Object.entries(d.seen || {})) {
+      if (items[id]) continue;
+      const m = seen[id] ??= { id, name: it.name, description: it.description, sellPrice: it.sellPrice, tags: it.tags || [], details: it.details, seenBy: [], notFound: true, by: {}, sources: new Set(), droppedBy: {}, createdBy: {}, usedIn: {} };
+      m.seenBy.push(p); m.details ??= it.details; m.description ??= it.description;
+      names[id] ??= it.name;
+    }
+  W.seen = seen;
+
   Object.assign(W, { items, names, monsters, acts, areas, skills, world, uses, feed: feed.sort((a, b) => String(b.when).localeCompare(String(a.when))) });
   buildCategories();
   buildEffects();
@@ -175,7 +186,7 @@ function buildEffects() {
     const key = effectKey(text); if (!key || key.length < 3) return;
     (effects[key] ??= { name: key, rows: [] }).rows.push({ ...src, text, value: effectValue(text) });
   };
-  for (const it of Object.values(W.items)) { it.effects = effectsOf(it.details?.Capabilities); it.effects.forEach(t => add(t, { type: "item", id: it.id })); }
+  for (const it of allItemEntries()) { it.effects = effectsOf(it.details?.Capabilities); it.effects.forEach(t => add(t, { type: "item", id: it.id, notFound: !!it.notFound })); }
   for (const e of Object.values(W.world)) {
     if (!e.unlocked || !e.data || e.kind === "Enemy") continue;
     e.effects = effectsOf(e.data);
@@ -215,18 +226,30 @@ function itemRefs(entry) {
 const role = path => /Ingredient|Cost|Input|Consum|Seed|Fuel|Log$|Bait|Feed|Food/i.test(path) ? "needs" : "gives";
 
 // ------------------------------------------------------------------ categories
+// Categories come from the game's own data about each item, not from guessed keywords:
+//   item kind (its capabilities), equipment / toolbelt slot, skills that make or use it, and every bonus it gives.
+// The keyword rules in config.js are only an optional extra group ("Custom").
+const KIND_NAMES = { Equipment: "Equipment", Weapon: "Weapons", Food: "Food", Toolbelt: "Toolbelt items", Openable: "Openable (chests, boxes)", Bury: "Buryable (bones)", FishingBait: "Fishing bait", Compost: "Compost", HuntingTrap: "Hunting traps" };
+function allItemEntries() { return [...Object.values(W.items), ...Object.values(W.seen || {})]; }
 function buildCategories() {
   const cats = {};
-  const add = (c, id, group) => { (cats[c] ??= { name: c, group: group || "Other", items: new Set() }).items.add(id); };
-  for (const it of Object.values(W.items)) {
+  const add = (c, id, group) => { (cats[c] ??= { name: c, group, items: new Set() }).items.add(id); };
+  for (const it of allItemEntries()) {
     it.cats = new Set();
-    const hay = haystack(it);
-    for (const cap of capabilityNames(it.details)) { const c = human(cap); it.cats.add(c); add(c, it.id, "Item kinds"); }
-    for (const r of CFG.categories || []) {
-      try { if (new RegExp(r.match, "i").test(hay)) { it.cats.add(r.name); add(r.name, it.id, r.group); } } catch {}
+    const tag = (c, g) => { it.cats.add(c); add(c, it.id, g); };
+    for (const c of it.details?.Capabilities || []) {
+      const t = (typeof c === "string" ? c : c?.$type || "").replace(/Capability$/, "");
+      if (t) tag(KIND_NAMES[t] || human(t), "Item kinds");
+      if (c?.Type?.name && /^(Equipment|Weapon)/.test(c.$type)) tag(`${c.Type.name} slot`, c.$type.startsWith("Weapon") ? "Weapon types" : "Equipment slots");
+      if (c?.FitsInSlot?.name) tag(`${c.FitsInSlot.name}`, "Toolbelt slots");
     }
-    for (const slot of refNamesAt(it.details, /^(Type|FitsInSlot)$/)) { const c = `${slot} slot`; it.cats.add(c); add(c, it.id, "Slots"); }
-    for (const t of it.tags) { const c = `${t} items`; it.cats.add(c); add(c, it.id, "By skill"); }
+    for (const t of it.details?.BankTags || []) {
+      const s = t.BankTag?.name; if (!s) continue;
+      if (t.IsProduct) tag(`From ${s}`, "Comes from");
+      if (t.IsIngredient) tag(`Used in ${s}`, "Used in");
+    }
+    const hay = haystack(it);
+    for (const r of CFG.categories || []) { try { if (new RegExp(r.match, "i").test(hay)) tag(r.name, "Custom"); } catch {} }
   }
   W.cats = cats;
 }
@@ -365,8 +388,8 @@ function visibleEnemies() {
 function mainPage() {
   const n = o => Object.keys(o).length;
   const groups = {};
-  for (const c of Object.values(W.cats)) if (!["By skill", "Slots"].includes(c.group)) (groups[c.group] ??= []).push(c);
-  const order = ["Equipment", "Consumables", "Resources", "Themes", "Item kinds", "Other"];
+  for (const c of Object.values(W.cats)) if (!["Comes from", "Used in", "Custom"].includes(c.group)) (groups[c.group] ??= []).push(c);
+  const order = ["Item kinds", "Equipment slots", "Weapon types", "Toolbelt slots"];
   const unlocked = Object.values(W.world).filter(e => e.unlocked && !NOISE_KINDS.has(e.kind)).length;
   return header(esc(CFG.title || "Melvor Wiki"), `A wiki of everything <b>we</b> have discovered — written automatically while we play.`) + `
   <div class="stats"><div><b>${n(W.items)}</b><span>items found</span></div><div><b>${W.visibleEnemies.size}</b><span>monsters seen</span></div><div><b>${unlocked}</b><span>spots &amp; recipes unlocked</span></div><div><b>${Object.values(W.world).filter(e => e.kind === "Quest").length}</b><span>quests known</span></div><div><b>${Object.keys(W.players).length}</b><span>players reporting</span></div></div>
@@ -385,7 +408,7 @@ function feedList(list) {
 }
 
 function itemPage(id) {
-  const it = W.items[id];
+  const found = W.items[id], it = found || W.seen?.[id];
   const name = it?.name || W.names[id];
   if (!name) return notFound();
   const uses = W.uses[id] || [];
@@ -395,17 +418,17 @@ function itemPage(id) {
   const drops = Object.entries(it?.droppedBy || {}).sort((a, b) => b[1] - a[1]);
   const sources = [...(it?.sources || [])];
   const caps = (d.Capabilities || []).filter(c => typeof c === "object");
-  return `<div class="tabs"><span>Item</span></div>` + header(`${esc(name)}${it ? "" : ` <span class="pill">not found yet</span>`}`) + `
+  return `<div class="tabs"><span>Item</span></div>` + header(`${esc(name)}${found ? "" : ` <span class="pill">not found yet</span>`}`) + `
   <table class="infobox"><caption>${esc(name)}</caption>
     <tr><td colspan="2" class="pic">${W.icons[id] ? `<img alt="" src="${W.icons[id]}">` : "<span class='empty'>no picture yet</span>"}</td></tr>
     ${it?.description ? `<tr><td colspan="2"><i>${esc(it.description)}</i></td></tr>` : ""}
     ${it?.sellPrice ? `<tr><th>Sells for</th><td>${fmt(it.sellPrice)} GP</td></tr>` : ""}
-    ${it?.cats?.size ? `<tr><th>Type</th><td>${[...it.cats].filter(c => !/ items$/.test(c)).map(catLink).join(", ")}</td></tr>` : ""}
+    ${it?.cats?.size ? `<tr><th>Type</th><td>${[...it.cats].map(catLink).join(", ")}</td></tr>` : ""}
     ${skillTagRows(d)}
     ${caps.map(c => `<tr><td colspan="2" class="sect">${esc(human(c.$type.replace(/Capability$/, "")))}</td></tr>${capabilityRows(c)}`).join("")}
     <tr><th>Item ID</th><td><code>${esc(id)}</code></td></tr>
   </table>
-  ${it ? `<p><b>${esc(name)}</b> was first found by ${foundBy(it.by)}.</p>` : `<p>Nobody has found <b>${esc(name)}</b> yet, but the game shows where it comes from.</p>`}
+  ${found ? `<p><b>${esc(name)}</b> was first found by ${foundBy(it.by)}.</p>` : `<p>Nobody has found <b>${esc(name)}</b> yet, but the game shows where it comes from.</p>`}
   ${whatItDoes(d)}
   <h2>Where to get it</h2>
   ${gives.length ? `<table class="wt sortable"><tr><th>From</th><th>Skill</th><th class="n">Qty</th><th class="n">Chance</th><th>Requirements</th></tr>${gives.map(u => { const e = W.world[u.entry]; return `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td>${skillLink(e.skill)}</td><td class="n">${esc(u.qty ?? "")}</td><td class="n">${u.chance != null ? pct(u.chance) : ""}</td><td>${reqHtml(e)}</td></tr>`; }).join("")}</table>` : ""}
@@ -413,8 +436,8 @@ function itemPage(id) {
   ${sources.length ? `<h3>Arrived in our banks while</h3><ul>${sources.map(s => { const k = s.replace(": ", "|"); return `<li>${W.acts[k] ? actLink(k, s) : esc(s === "Other" ? "Other (shop, chests, farming, rewards…)" : s)}</li>`; }).join("")}</ul>` : ""}
   ${!gives.length && !drops.length && !sources.length ? `<p class="empty">Not recorded yet.</p>` : ""}
   ${needs.length ? `<h2>Used for</h2><table class="wt sortable"><tr><th>Recipe / activity</th><th>Skill</th><th class="n">Qty</th><th>Makes</th></tr>${needs.map(u => { const e = W.world[u.entry]; return `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td>${skillLink(e.skill)}</td><td class="n">${esc(u.qty ?? "")}</td><td>${itemRefs(e).filter(r => r.role === "gives").slice(0, 4).map(r => itemLink(r.id)).join(", ")}</td></tr>`; }).join("")}</table>` : ""}
-  ${it ? `<h2>Found by</h2><table class="wt"><tr><th>Player</th><th>First found</th><th class="n">Most held</th></tr>${Object.entries(it.by).map(([p, x]) => `<tr><td>${who(p)}</td><td>${x.firstSeen ? date(x.firstSeen) : "before tracking"}</td><td class="n">${fmt(x.maxHeld)}</td></tr>`).join("")}</table>` : ""}
-  ${notesBox(`item-${id}`)}${it ? catBox(it.cats) : ""}`;
+  ${found ? `<h2>Found by</h2><table class="wt"><tr><th>Player</th><th>First found</th><th class="n">Most held</th></tr>${Object.entries(it.by).map(([p, x]) => `<tr><td>${who(p)}</td><td>${x.firstSeen ? date(x.firstSeen) : "before tracking"}</td><td class="n">${fmt(x.maxHeld)}</td></tr>`).join("")}</table>` : ""}
+  ${notesBox(`item-${id}`)}${it ? catBox(it.cats, it.effects) : ""}`;
 }
 function skillTagRows(d) {
   const tags = d?.BankTags || [];
@@ -560,12 +583,13 @@ function skillPage(name) {
 function categoryPage(name) {
   if (W.skills[name]) return skillPage(name);
   const c = W.cats[name];
-  const extra = name === "Light sources" ? `<p>See also <a href="#/light">Darkness &amp; light</a> — which areas need light.</p>` : "";
-  return listPage(`Category: ${name}`, c ? [...c.items] : [], `Items in the <b>${esc(name)}</b> category that we have found.${extra}`) + notesBox(`category-${name}`);
+  return listPage(`Category: ${name}`, c ? [...c.items] : [], `Items in <b>${esc(name)}</b> (${esc(c?.group || "")}) — found by us, or shown by the game in menus we can see.`) + notesBox(`category-${name}`);
 }
+const SHAPE_GROUPS = ["Item kinds", "Equipment slots", "Weapon types", "Toolbelt slots"];
+const shapeCats = it => [...(it.cats || [])].filter(c => SHAPE_GROUPS.includes(W.cats[c]?.group));
 function listPage(title, ids, intro) {
-  const list = ids.map(i => W.items[i]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
-  return header(esc(title), intro) + (list.length ? `<table class="wt sortable"><tr><th>Item</th><th>Type</th><th>Where to get it</th><th class="n">Sells for</th><th>Found by</th></tr>${list.map(it => `<tr><td>${itemLink(it.id)}</td><td>${[...it.cats].filter(c => !/ items$/.test(c)).slice(0, 3).map(catLink).join(", ")}</td><td>${howToGet(it)}</td><td class="n">${it.sellPrice ? fmt(it.sellPrice) : ""}</td><td>${Object.keys(it.by).map(who).join("")}</td></tr>`).join("")}</table>` : `<p class="empty">Nothing discovered here yet.</p>`);
+  const list = ids.map(i => W.items[i] || W.seen?.[i]).filter(Boolean).sort((a, b) => (a.notFound ? 1 : 0) - (b.notFound ? 1 : 0) || a.name.localeCompare(b.name));
+  return header(esc(title), intro) + (list.length ? `<table class="wt sortable"><tr><th>Item</th><th>Type</th><th>Bonuses</th><th>Where to get it</th><th class="n">Sells for</th><th>Found by</th></tr>${list.map(it => `<tr class="${it.notFound ? "locked" : ""}"><td>${itemLink(it.id)}</td><td>${shapeCats(it).slice(0, 3).map(catLink).join(", ")}</td><td>${(it.effects || []).filter(t => !/Attack Bonus|Defence Bonus/.test(t)).slice(0, 3).map(effectLink).join("<br>")}</td><td>${howToGet(it)}</td><td class="n">${it.sellPrice ? fmt(it.sellPrice) : ""}</td><td>${it.notFound ? "<span class='k'>not found yet</span>" : Object.keys(it.by).map(who).join("")}</td></tr>`).join("")}</table>` : `<p class="empty">Nothing discovered here yet.</p>`);
 }
 function howToGet(it) {
   const parts = [];
@@ -589,12 +613,16 @@ function areasPage() {
 function lightPage() {
   const dark = Object.values(W.world).filter(e => e.data?.Darkness > 0).sort((a, b) => a.data.Darkness - b.data.Darkness);
   const lightReqs = Object.values(W.world).filter(e => e.reqs.some(r => r.type === "LightCondition"));
-  const sources = W.cats["Light sources"] ? [...W.cats["Light sources"].items] : [];
+  // Light sources = everything whose game data gives a "Light" bonus (e.g. Glowstone Ring: "+10 Light").
+  const lightFx = Object.values(W.effects).filter(e => /\bLight\b/i.test(e.name));
+  const rows = lightFx.flatMap(e => e.rows).sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
   return header("Darkness & light", "Some places are dark — you need enough light to fight or work there.") + `
   <h2>Dark places we know</h2>${dark.length ? `<table class="wt sortable"><tr><th>Place</th><th class="n">Darkness</th><th>Status</th></tr>${dark.map(e => `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td class="n"><span class="dark">${e.data.Darkness}</span></td><td>${e.unlocked ? "unlocked" : reqHtml(e)}</td></tr>`).join("")}</table>` : `<p class="empty">None of the places we can see are dark (yet).</p>`}
   ${lightReqs.length ? `<h2>Things that require light</h2><ul>${lightReqs.map(e => `<li>${entryLink(e.id)} — ${reqHtml(e)}</li>`).join("")}</ul>` : ""}
-  <h2>Light sources we've found</h2>${sources.length ? `<ul class="cols">${sources.map(i => `<li>${itemLink(i)}</li>`).join("")}</ul>` : `<p class="empty">None yet.</p>`}
-  <p class="k" style="font-size:13px">Light sources are matched by the "Light sources" rule in config.js — add words there if one is missing.</p>${notesBox("light")}`;
+  <h2>Light sources</h2>${rows.length ? `<table class="wt sortable"><tr><th>Source</th><th>Bonus</th><th class="n">Light</th><th>Where to get it</th><th>Status</th></tr>${rows.map(r => {
+      const it = r.type === "item" ? (W.items[r.id] || W.seen?.[r.id]) : null;
+      return `<tr class="${r.notFound ? "locked" : ""}"><td>${r.type === "item" ? itemLink(r.id) : entryLink(r.id)}</td><td>${esc(r.text)}</td><td class="n">${r.value ?? ""}</td><td>${it ? howToGet(it) : ""}</td><td>${r.notFound ? "not found yet" : r.type === "item" ? "found" : "unlocked"}</td></tr>`; }).join("")}</table>` : `<p class="empty">Nothing with a Light bonus is known yet.</p>`}
+  <p class="k" style="font-size:13px">Taken from the game's own bonus data: anything whose tooltip gives Light — items we have and items the game shows us.</p>${notesBox("light")}`;
 }
 function questsPage() {
   const list = Object.values(W.world).filter(e => e.kind === "Quest").sort((a, b) => (a.data?.Category?.name || "").localeCompare(b.data?.Category?.name || "") || a.name.localeCompare(b.name));
@@ -626,7 +654,7 @@ function effectPage(key) {
   const rows = [...e.rows].sort((a, b) => Math.abs(b.value ?? 0) - Math.abs(a.value ?? 0));
   return `<div class="tabs"><span>Effect</span></div>` + header(esc(e.name), `${rows.length} source${rows.length === 1 ? "" : "s"} we know`) +
     `<table class="wt sortable"><tr><th>Source</th><th>Type</th><th>Effect</th><th class="n">Value</th><th>How to get it</th></tr>${rows.map(r => {
-      if (r.type === "item") { const it = W.items[r.id]; return `<tr><td>${itemLink(r.id)}</td><td>${[...(it?.cats || [])].filter(c => / slot$/.test(c)).map(catLink).join(", ") || "Item"}</td><td>${esc(r.text)}</td><td class="n">${r.value ?? ""}</td><td>${it ? howToGet(it) : ""}</td></tr>`; }
+      if (r.type === "item") { const it = W.items[r.id] || W.seen?.[r.id]; return `<tr class="${r.notFound ? "locked" : ""}"><td>${itemLink(r.id)}</td><td>${it ? shapeCats(it).filter(c => W.cats[c]?.group !== "Item kinds").map(catLink).join(", ") || "Item" : "Item"}</td><td>${esc(r.text)}</td><td class="n">${r.value ?? ""}</td><td>${it ? howToGet(it) : ""}</td></tr>`; }
       const w = W.world[r.id]; return `<tr><td>${entryLink(r.id)}</td><td>${esc(w.skill)} · ${esc(KIND_LABEL[w.kind] || human(w.kind))}</td><td>${esc(r.text)}</td><td class="n">${r.value ?? ""}</td><td>${reqHtml(w)}</td></tr>`;
     }).join("")}</table>${notesBox(`effect-${key}`)}`;
 }
@@ -664,7 +692,7 @@ function searchPage(q) {
   return header(`Search: ${esc(q)}`, `${res.length} result${res.length === 1 ? "" : "s"}`) + (res.length ? `<ul class="feed">${res.slice(0, 400).map(r => `<li><a href="${r.href}">${r.icon ? icon(r.icon) : ""}${esc(r.name)}</a> <span class="k">· ${esc(r.kind)}</span></li>`).join("")}</ul>` : `<p class="empty">Nothing we know matches. Maybe nobody has found it yet!</p>`);
 }
 
-const catBox = cats => cats?.size ? `<div class="catbox"><b>Categories:</b> ${[...cats].map(catLink).join(" ")}</div>` : "";
+const catBox = (cats, effects) => (cats?.size || effects?.length) ? `<div class="catbox">${cats?.size ? `<b>Categories:</b> ${[...cats].map(catLink).join(" ")}` : ""}${effects?.length ? `<br><b>Bonuses:</b> ${[...new Set(effects.map(effectKey))].map(k => `<a href="#/effect/${enc(k)}">${esc(k)}</a>`).join(" ")}` : ""}</div>` : "";
 
 // ------------------------------------------------------------------ notes (stored on the data branch)
 const notesBox = key => `<h2>Notes</h2><div class="notes" id="notes" data-key="${esc(key)}"><p class="empty">Loading notes…</p></div>`;
