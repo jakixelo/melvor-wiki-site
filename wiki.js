@@ -104,9 +104,11 @@ function build() {
   // What the game's menus show: merge every player's view. Unlocked by anyone wins.
   for (const [p, wd] of Object.entries(W.worlds)) {
     for (const [id, e] of Object.entries(wd)) {
-      const m = world[id] ??= { id, kind: e.kind, skill: e.skill, name: e.name, unlocked: false, unlockedBy: [], reqs: e.requirements || [], reqMet: {}, data: null };
+      const m = world[id] ??= { id, kind: e.kind, skill: e.skill, name: "", category: e.category, unlocked: false, unlockedBy: [], reqs: e.requirements || [], reqMet: {}, data: null };
       m.reqMet[p] = (e.requirements || []).map(r => r.met);
-      if (e.unlocked) { m.unlocked = true; m.unlockedBy.push(p); m.data ??= e.data; }
+      m.category ??= e.category ?? e.data?.Category?.name ?? e.data?.Location?.name;
+      // Names only for things someone has unlocked: locked entries show just their requirement, like the game.
+      if (e.unlocked) { m.unlocked = true; m.unlockedBy.push(p); m.data ??= e.data; m.name = e.name; }
       if (!m.reqs.length && e.requirements?.length) m.reqs = e.requirements;
     }
   }
@@ -309,7 +311,12 @@ function itemLink(id, opts = {}) {
 const monsterName = id => W.monsters[id]?.name || W.world[id]?.name || "???";
 const monsterVisible = id => !!(W.monsters[id] || W.visibleEnemies?.has(id));
 const monsterLink = id => monsterVisible(id) ? `<a href="#/monster/${enc(id)}">${esc(monsterName(id))}</a>` : `<span class="undisc" title="Not seen yet">???</span>`;
-const entryLink = (id, label) => { const e = W.world[id]; if (!e) return esc(label || id); if (e.kind === "Enemy") return monsterLink(id); return `<a href="#/w/${enc(id)}" class="${e.unlocked ? "" : "notfound"}">${esc(label || e.name)}</a>${e.unlocked ? "" : " <span class='lock'>🔒</span>"}`; };
+const entryLink = (id, label) => {
+  const e = W.world[id]; if (!e) return esc(label || id);
+  if (e.kind === "Enemy") return monsterLink(id);
+  if (!e.unlocked) return `<span class="lock">🔒 Locked</span>`;   // the game shows no name for these
+  return `<a href="#/w/${enc(id)}">${esc(label || e.name)}</a>`;
+};
 const actLink = (id, label) => { const a = W.acts[id]; const w = a && worldFor(a); if (w) return entryLink(w.id, label || `${a.skill}: ${a.name}`); return a ? `<a href="#/activity/${enc(id)}">${esc(label || `${a.skill}: ${a.name}`)}</a>` : esc(label || id); };
 const skillLink = n => `<a href="#/skill/${enc(n)}">${esc(n)}</a>`;
 const catLink = c => `<a href="#/category/${enc(c)}">${esc(c)}</a>`;
@@ -498,7 +505,7 @@ function capabilityRows(c) {
 
 // A spot, recipe, animal, area, dungeon, quest... exactly as the game shows it.
 function entryPage(id) {
-  const e = W.world[id]; if (!e) return notFound();
+  const e = W.world[id]; if (!e || !e.unlocked) return notFound();
   if (e.kind === "Enemy") return monsterPage(id);
   const refs = e.data ? itemRefs(e) : [];
   const gives = refs.filter(r => r.role === "gives"), needs = refs.filter(r => r.role === "needs");
@@ -578,7 +585,7 @@ function skillPage(name) {
   const byKind = {}; entries.forEach(e => (byKind[KIND_LABEL[e.kind] || human(e.kind)] ??= []).push(e));
   const table = list => {
     list.sort((a, b) => (levelOf(a) ?? 0) - (levelOf(b) ?? 0) || a.name.localeCompare(b.name));
-    const groups = {}; list.forEach(e => (groups[e.data?.Category?.name || e.data?.Location?.name || ""] ??= []).push(e));
+    const groups = {}; list.forEach(e => (groups[e.category || ""] ??= []).push(e));
     return Object.entries(groups).map(([g, es]) => `${g ? `<h3>${esc(g)}</h3>` : ""}<table class="wt sortable"><tr><th>Name</th><th class="n">Level</th><th class="n">XP</th><th>Gives</th><th>Needs</th><th>Status</th></tr>${es.map(e => {
       const refs = e.data ? itemRefs(e) : [];
       const gives = [...new Map(refs.filter(r => r.role === "gives").map(r => [r.id, r])).values()];
@@ -685,7 +692,7 @@ function searchIndex() {
     ...Object.values(W.items).map(x => ({ href: `#/item/${enc(x.id)}`, name: x.name, kind: x.effects?.length ? `Item · ${x.effects.slice(0, 2).join(", ")}` : "Item", icon: x.id, text: `${x.name} ${x.description || ""} ${[...x.cats].join(" ")} ${[...x.sources].join(" ")} ${(x.effects || []).join(" ")}` })),
     ...Object.entries(W.names).filter(([id]) => !W.items[id] && (W.uses[id] || []).some(u => W.world[u.entry]?.kind !== "Enemy")).map(([id, n]) => ({ href: `#/item/${enc(id)}`, name: n, kind: "Item (not found yet)", text: n })),
     ...[...W.visibleEnemies].map(id => ({ href: `#/monster/${enc(id)}`, name: monsterName(id), kind: "Monster", text: monsterName(id) })),
-    ...Object.values(W.world).filter(e => e.kind !== "Enemy" && !NOISE_KINDS.has(e.kind)).map(e => ({ href: `#/w/${enc(e.id)}`, name: e.name, kind: `${e.skill} · ${KIND_LABEL[e.kind] || human(e.kind)}${e.unlocked ? "" : " 🔒"}`, text: `${e.name} ${e.skill} ${e.data?.Category?.name || ""} ${(e.effects || []).join(" ")}` })),
+    ...Object.values(W.world).filter(e => e.unlocked && e.kind !== "Enemy" && !NOISE_KINDS.has(e.kind)).map(e => ({ href: `#/w/${enc(e.id)}`, name: e.name, kind: `${e.skill} · ${KIND_LABEL[e.kind] || human(e.kind)}${e.unlocked ? "" : " 🔒"}`, text: `${e.name} ${e.skill} ${e.data?.Category?.name || ""} ${(e.effects || []).join(" ")}` })),
     ...Object.values(W.skills).map(x => ({ href: `#/skill/${enc(x.name)}`, name: x.name, kind: "Skill", text: x.name })),
     ...Object.values(W.cats).map(x => ({ href: `#/category/${enc(x.name)}`, name: x.name, kind: "Category", text: x.name })),
   ];
