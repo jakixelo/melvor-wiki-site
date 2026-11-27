@@ -141,6 +141,14 @@ function build() {
   }
   for (const e of Object.values(world)) if (!["Combat", "Quests"].includes(e.skill) && !skills[e.skill]) skills[e.skill] = { id: e.skill, name: e.skill, by: {} };
 
+  // Enforce the visibility rules on everyone's data — older mod versions were looser, and the wiki must never show
+  // more than the game would: no off-skill special recipes; upgrades only for items one of us has found.
+  const notContent = /^(SacrificialAnvilRewardMode|AstralOfferingsRewardMode|AgilityObstacle|ToolbeltSlot|LoadoutSlot|EquipmentSlot|PrayerSlot|.*NavigationOption)$/;
+  for (const [id, e] of Object.entries(world)) {
+    if (/^(Other recipes|Artisan ?Action|ArtisanRecipe)$/.test(e.skill) || notContent.test(e.kind) || e.skill === e.kind) { delete world[id]; continue; }
+    if (e.kind === "ItemUpgrade" && !(e.data?.RootItems || []).some(r => items[r.$ref])) delete world[id];
+  }
+
   // Every item reference inside the game data: where items come from and where they are used, with chances.
   const uses = {};
   for (const e of Object.values(world)) {
@@ -163,10 +171,22 @@ function build() {
   for (const it of Object.values(items)) names[it.id] = it.name;
 
   // Items the game shows us (in menus we can see) that nobody owns yet: their tooltip data, marked "not found yet".
+  // Only items an unlocked menu actually lists count as "seen" (same rule as the mod, applied to everyone's data).
+  const shownByMenus = new Set();
+  const showsItems = k => /Recipe$/.test(k) || ["HuntingAnimal", "RanchingAnimal", "AgilityCourse", "ShopPurchase", "Quest", "Dungeon", "ItemUpgrade", "FiremakingBonfire", "MagicSpell", "Prayer", "Imbuement"].includes(k);
+  (function walkAll() {
+    const walk = (v, key) => {
+      if (v == null || typeof v !== "object" || /^(BarItem|RareSpecies)$/.test(key)) return;
+      if (Array.isArray(v)) return v.forEach(x => walk(x, key));
+      if (v.$ref) { if (v.$kind === "Item") shownByMenus.add(v.$ref); return; }
+      for (const [k, x] of Object.entries(v)) walk(x, k);
+    };
+    for (const e of Object.values(world)) if (e.unlocked && showsItems(e.kind)) walk(e.data, "");
+  })();
   const seen = {};
   for (const [p, d] of Object.entries(W.players))
     for (const [id, it] of Object.entries(d.seen || {})) {
-      if (items[id]) continue;
+      if (items[id] || !shownByMenus.has(id)) continue;
       const m = seen[id] ??= { id, name: it.name, description: it.description, sellPrice: it.sellPrice, tags: it.tags || [], details: it.details, seenBy: [], notFound: true, by: {}, sources: new Set(), droppedBy: {}, createdBy: {}, usedIn: {} };
       m.seenBy.push(p); m.details ??= it.details; m.description ??= it.description;
       names[id] ??= it.name;
@@ -690,7 +710,7 @@ function searchIndex() {
   return [
     ...Object.values(W.effects).map(x => ({ href: `#/effect/${enc(x.name)}`, name: x.name, kind: `Effect · ${x.rows.length} source${x.rows.length === 1 ? "" : "s"}`, text: x.name })),
     ...Object.values(W.items).map(x => ({ href: `#/item/${enc(x.id)}`, name: x.name, kind: x.effects?.length ? `Item · ${x.effects.slice(0, 2).join(", ")}` : "Item", icon: x.id, text: `${x.name} ${x.description || ""} ${[...x.cats].join(" ")} ${[...x.sources].join(" ")} ${(x.effects || []).join(" ")}` })),
-    ...Object.entries(W.names).filter(([id]) => !W.items[id] && (W.uses[id] || []).some(u => W.world[u.entry]?.kind !== "Enemy")).map(([id, n]) => ({ href: `#/item/${enc(id)}`, name: n, kind: "Item (not found yet)", text: n })),
+    ...Object.values(W.seen || {}).map(x => ({ href: `#/item/${enc(x.id)}`, name: x.name, kind: "Item (not found yet)", icon: x.id, text: `${x.name} ${(x.effects || []).join(" ")}` })),
     ...[...W.visibleEnemies].map(id => ({ href: `#/monster/${enc(id)}`, name: monsterName(id), kind: "Monster", text: monsterName(id) })),
     ...Object.values(W.world).filter(e => e.unlocked && e.kind !== "Enemy" && !NOISE_KINDS.has(e.kind)).map(e => ({ href: `#/w/${enc(e.id)}`, name: e.name, kind: `${e.skill} · ${KIND_LABEL[e.kind] || human(e.kind)}${e.unlocked ? "" : " 🔒"}`, text: `${e.name} ${e.skill} ${e.data?.Category?.name || ""} ${(e.effects || []).join(" ")}` })),
     ...Object.values(W.skills).map(x => ({ href: `#/skill/${enc(x.name)}`, name: x.name, kind: "Skill", text: x.name })),
