@@ -387,7 +387,8 @@ function refLink(r) {
   const id = r.$ref;
   if (r.$kind === "Item") return itemLink(id);
   if (r.$kind === "Enemy") return monsterLink(id);
-  if (W.world[id] && !NOISE_KINDS.has(W.world[id].kind)) return entryLink(id);
+  // Ids are only unique per kind ("MelvorBase:Normal" is a damage type and a bonfire): link same-kind entries only.
+  if (W.world[id] && W.world[id].kind === r.$kind && !NOISE_KINDS.has(W.world[id].kind)) return entryLink(id);
   return esc(r.name || id.split(":")[1]);
 }
 
@@ -481,17 +482,31 @@ function whoShort(id) {
   return f.length ? `<span class="k">found by</span> ${f.map(x => who(x.p)).join("")}` : `<span class="k">spotted by</span> ${d.map(x => who(x.p)).join("")}`;
 }
 // Monsters: fought (kills or Completion Log), or visible in an area/dungeon the player has unlocked.
+// A player's lifetime number for one monster from the game's statistics ("Times Killed", "Times Encountered"...).
+const monsterStat = (p, id, name) => { for (const s of Object.values(W.players[p]?.stats || {})) if (s.name === name && s.values?.[id] != null) return s.values[id]; return null; };
+// Kills like the game counts them: the lifetime number; 0 if fought but never killed; null if never fought.
+function monsterKills(p, id) {
+  const k = monsterStat(p, id, "Times Killed");
+  if (k != null) return k;
+  if (monsterStat(p, id, "Times Encountered") || W.monsters[id]?.by[p]?.kills) return W.monsters[id]?.by[p]?.kills || 0;
+  return null;
+}
 function monsterDiscovery(id) {
   const rows = [], m = W.monsters[id], fought = new Set();
-  const lifetimeKills = p => { for (const s of Object.values(W.players[p]?.stats || {})) if (s.name === "Times Killed" && s.values?.[id] != null) return s.values[id]; return null; };
-  for (const [p, x] of Object.entries(m?.by || {})) if (x.kills || x.completed) { fought.add(p); rows.push({ p, how: "Fought it", kills: lifetimeKills(p) ?? (x.kills || null), where: x.completed ? `first fought ${x.firstSeen ? date(x.firstSeen) : "before tracking"}` : "" }); }
+  for (const p of statPlayers()) {
+    const kills = monsterKills(p, id), x = m?.by[p];
+    if (kills == null && !x?.completed) continue;
+    fought.add(p);
+    const met = monsterStat(p, id, "Times Encountered");
+    rows.push({ p, how: kills ? "Killed it" : "Fought it", kills: kills ?? 0, where: [met ? `encountered ${fmt(met)}×` : "", x?.completed && !kills ? "killed before tracking" : ""].filter(Boolean).join(" · ") });
+  }
   const areas = Object.values(W.world).filter(a => a.unlocked && ["CombatArea", "Dungeon"].includes(a.kind) && JSON.stringify(a.data || {}).includes(`"$ref":"${id}"`));
   for (const p of new Set(areas.flatMap(a => a.unlockedBy))) if (!fought.has(p))
     rows.push({ p, how: "Can see it", kills: null, where: `in ${areas.filter(a => a.unlockedBy.includes(p)).map(a => entryLink(a.id)).join(", ")}` });
   return rows;
 }
 function monsterWho(id) {
-  const d = monsterDiscovery(id), f = d.filter(x => x.how === "Fought it");
+  const d = monsterDiscovery(id), f = d.filter(x => x.how !== "Can see it");
   if (!d.length) return "<span class='k'>—</span>";
   return f.length ? `<span class="k">fought by</span> ${f.map(x => who(x.p)).join("")}` : `<span class="k">seen by</span> ${d.map(x => who(x.p)).join("")}`;
 }
@@ -747,7 +762,9 @@ function monsterPage(id) {
   const seen = Object.entries(m?.drops || {}).sort((a, b) => b[1] - a[1]);
   const areas = Object.values(W.world).filter(a => ["CombatArea", "Dungeon"].includes(a.kind) && JSON.stringify(a.data || {}).includes(`"$ref":"${id}"`));
   const stats = d.Stats?.Stats || [];
-  return `<div class="tabs"><span>Monster</span></div>` + header(esc(name), m?.completed ? "Killed by the group" : "Not killed yet") + `
+  const groupKills = statPlayers().reduce((t, p) => t + (monsterKills(p, id) || 0), 0);
+  const anyFought = statPlayers().some(p => monsterKills(p, id) != null);
+  return `<div class="tabs"><span>Monster</span></div>` + header(esc(name), groupKills ? `Killed ${fmt(groupKills)}× by the group` : anyFought || m?.completed ? "Fought, not killed yet" : "Not fought yet") + `
   <table class="infobox"><caption>${esc(name)}</caption>
     ${d.CombatLevel != null ? `<tr><th>Combat level</th><td>${d.CombatLevel}</td></tr>` : ""}
     ${d.BaseMaxHitpoints != null ? `<tr><th>Hitpoints</th><td>${fmt(d.BaseMaxHitpoints)}</td></tr>` : ""}
@@ -757,7 +774,7 @@ function monsterPage(id) {
     ${d.BaseArmour ? `<tr><th>Armour</th><td>${fmt(d.BaseArmour)}</td></tr>` : ""}
     ${d.Levels ? `<tr><td colspan="2" class="sect">Levels</td></tr>${Object.entries(d.Levels).map(([k, v]) => `<tr><th>${esc(k.split(":")[1])}</th><td>${v}</td></tr>`).join("")}` : ""}
     ${stats.length ? `<tr><td colspan="2" class="sect">Stats</td></tr>${stats.map(s => `<tr><th>${esc(s.Stat?.name)}</th><td>${s.Stat?.$ref?.endsWith("AttackInterval") ? secs(s.Value) : fmt(s.Value)}</td></tr>`).join("")}` : ""}
-    ${m ? `<tr><th>Kills (tracked)</th><td>${fmt(m.kills)}</td></tr>` : ""}
+    <tr><td colspan="2" class="sect">Kills</td></tr>${statPlayers().map(p => { const k = monsterKills(p, id); return `<tr><th>${who(p)}</th><td>${k == null ? "<span class='k'>— not fought</span>" : fmt(k)}</td></tr>`; }).join("")}
     <tr><th>Discovered by</th><td>${monsterWho(id)}</td></tr>
   </table>
   ${areas.length ? `<p>Found in ${areas.map(a => entryLink(a.id)).join(", ")}.</p>` : ""}
@@ -824,7 +841,7 @@ function categoriesPage() {
 }
 function monstersPage() {
   const ids = [...W.visibleEnemies].sort((a, b) => monsterName(a).localeCompare(monsterName(b)));
-  return header("Monsters", "Every monster we have fought or can see in an unlocked area.") + `<table class="wt sortable"><tr><th>Monster</th><th class="n">Combat level</th><th class="n">HP</th><th>Style</th><th>Discovered by</th></tr>${ids.map(id => { const d = W.world[id]?.data || {}; return `<tr><td>${monsterLink(id)}</td><td class="n">${d.CombatLevel ?? ""}</td><td class="n">${d.BaseMaxHitpoints ? fmt(d.BaseMaxHitpoints) : ""}</td><td>${d.AvailableStyles ? val(d.AvailableStyles) : ""}</td><td>${monsterWho(id)}</td></tr>`; }).join("")}</table>`;
+  return header("Monsters", "Every monster we have fought or can see in an unlocked area.") + `<table class="wt sortable"><tr><th>Monster</th><th class="n">Combat level</th><th class="n">HP</th><th>Style</th>${statPlayers().map(p => `<th class="n">${who(p)} kills</th>`).join("")}<th>Discovered by</th></tr>${ids.map(id => { const d = W.world[id]?.data || {}; return `<tr><td>${monsterLink(id)}</td><td class="n">${d.CombatLevel ?? ""}</td><td class="n">${d.BaseMaxHitpoints ? fmt(d.BaseMaxHitpoints) : ""}</td><td>${d.AvailableStyles ? val(d.AvailableStyles) : ""}</td>${statPlayers().map(p => { const k = monsterKills(p, id); return `<td class="n">${k == null ? "<span class='k'>—</span>" : fmt(k)}</td>`; }).join("")}<td>${monsterWho(id)}</td></tr>`; }).join("")}</table>`;
 }
 function areasPage() {
   const list = Object.values(W.world).filter(e => ["CombatArea", "Dungeon"].includes(e.kind)).sort((a, b) => (a.kind.localeCompare(b.kind)) || a.name.localeCompare(b.name));
