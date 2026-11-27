@@ -247,6 +247,9 @@ function markUsed() {
       for (const [k, v] of Object.entries(s.values)) if (v > 0) ids.add(k);
       if (/^Gained from /.test(s.name)) for (const [k, v] of Object.entries(s.values)) if (v > 0) (gained[s.skill] ??= new Set()).add(k);
     }
+    // What is in use right now counts too: planted plots, land with an enclosure, animals living there.
+    for (const pl of d.now?.plots || []) if (pl.cropId) { ids.add(pl.plotId); ids.add(pl.cropId); }
+    for (const l of d.now?.ranching || []) { ids.add(l.landId); if (l.enclosureId) ids.add(l.enclosureId); for (const a of l.animals || []) ids.add(a.animalId); }
     evidence[p] = { ids, gained };
   }
   for (const e of Object.values(W.world)) {
@@ -575,6 +578,49 @@ function mainPage() {
   </div>`;
 }
 
+// ------------------------------------------------------------------ right now (from each player's mod)
+const nowAsOf = d => d?.updated ? `<span class="k">as of ${ago(d.updated)}</span>` : "";
+const PLOT_STATE = { Growing: "growing", Grown: "ready to harvest", Regrowing: "regrowing", Empty: "empty", ProvidingBonuses: "giving bonuses", Locked: "locked" };
+function nowLink(id, name) { return id && W.world[id]?.unlocked ? entryLink(id, name) : esc(name || ""); }
+function nowActionsHtml(d) {
+  const acts = d?.now?.actions || [];
+  return acts.length ? acts.map(a => `<b>${W.skills[a.skill] ? skillLink(a.skill) : esc(a.skill)}</b>${a.target ? ` — ${nowLink(a.targetId, a.target)}` : ""}`).join(", ") : "<span class='k'>idle</span>";
+}
+function nowFarmingSummary(d) {
+  const plots = d?.now?.plots || []; if (!plots.length) return "";
+  const by = {}; plots.forEach(p => by[p.state] = (by[p.state] || 0) + 1);
+  return `Farming: ${Object.entries(by).filter(([s]) => s !== "Empty").map(([s, n]) => `${n} ${PLOT_STATE[s] || s.toLowerCase()}`).join(", ") || "all plots empty"}`;
+}
+function nowRanchingSummary(d) {
+  const lands = d?.now?.ranching || []; if (!lands.length) return "";
+  const n = lands.reduce((t, l) => t + (l.animals || []).reduce((s, a) => s + a.count, 0), 0);
+  return `Ranching: ${n} animals on ${lands.length} land${lands.length === 1 ? "" : "s"}`;
+}
+// "Right now" on the Farming / Ranching pages: what each player has on every plot or piece of land.
+function nowSection(skill) {
+  const ps = statPlayers().filter(p => W.players[p].now);
+  if (skill === "Farming") {
+    const rows = ps.flatMap(p => (W.players[p].now.plots || []).map(pl => ({ p, pl })));
+    if (!rows.length) return "";
+    const plots = [...new Map(rows.map(r => [r.pl.plotId, r.pl.plot])).entries()];
+    return `<h2 style="clear:both">Right now</h2><table class="wt"><tr><th>Plot</th>${ps.map(p => `<th>${who(p)} ${nowAsOf(W.players[p])}</th>`).join("")}</tr>${plots.map(([id, name]) => `<tr><td>${nowLink(id, name)}</td>${ps.map(p => {
+      const pl = (W.players[p].now.plots || []).find(x => x.plotId === id);
+      if (!pl) return `<td class="k">—</td>`;
+      if (!pl.crop) return `<td class="k">${PLOT_STATE[pl.state] || pl.state}</td>`;
+      return `<td>${nowLink(pl.cropId, pl.crop)} <span class="k">· ${PLOT_STATE[pl.state] || pl.state}${pl.watered ? " · watered" : ""}${pl.compostId ? ` · ${esc(W.names[pl.compostId] || pl.compostId.split(":")[1])}` : ""}</span></td>`;
+    }).join("")}</tr>`).join("")}</table>`;
+  }
+  if (skill === "Ranching") {
+    const any = ps.some(p => (W.players[p].now.ranching || []).length);
+    if (!any) return "";
+    return `<h2 style="clear:both">Right now</h2>${ps.map(p => {
+      const lands = W.players[p].now.ranching || [];
+      return `<h3>${who(p)} ${nowAsOf(W.players[p])}</h3>${lands.length ? `<table class="wt"><tr><th>Land</th><th>Enclosure</th><th>Animals</th></tr>${lands.map(l => `<tr><td>${nowLink(l.landId, l.land)}</td><td>${l.enclosure ? nowLink(l.enclosureId, l.enclosure) : "<span class='k'>none built</span>"}</td><td>${(l.animals || []).map(a => `${fmt(a.count)}× ${nowLink(a.animalId, a.animal)}${a.variant ? ` <span class="k">(${esc(a.variant)})</span>` : ""}`).join(", ") || "<span class='k'>empty</span>"}</td></tr>`).join("")}</table>` : `<p class="empty">No land bought yet.</p>`}`;
+    }).join("")}`;
+  }
+  return "";
+}
+
 // ------------------------------------------------------------------ main page: the group and what's new
 function groupOverview() {
   const ps = statPlayers();
@@ -587,6 +633,7 @@ function groupOverview() {
     const comp = d.completion?.ItemCompletion;
     const found = Object.keys(d.items || {}).length;
     return `<div class="pcard" style="--pc:${pColor(p)}"><div class="ph-row">${who(p)}<span class="k">${esc(d.character || "")}</span><span class="k" style="margin-left:auto">${ago(d.updated)}</span></div>
+      <div class="pnow"><span class="k">Doing right now</span><div>${d.now ? nowActionsHtml(d) : "<span class='k'>unknown (older mod version)</span>"}</div>${[nowFarmingSummary(d), nowRanchingSummary(d)].filter(Boolean).map(s => `<div class="k">${s}</div>`).join("")}</div>
       <div class="pgrid"><div><b>${fmt(lvl)}</b><span>total level</span></div><div><b>${fmt(found)}</b><span>items found</span></div><div><b>${kills != null ? fmt(kills) : "—"}</b><span>monsters killed</span></div><div><b>${play != null ? fmtStat("Playtime", play) : "—"}</b><span>played</span></div></div>
       ${comp != null ? `<div class="k" style="font-size:12px;margin-top:6px">Item completion ${pct(comp)}</div><div class="bar"><i style="width:${comp * 100}%;background:${pColor(p)}"></i></div>` : ""}</div>`;
   };
@@ -813,7 +860,7 @@ function skillPage(name) {
   };
   return `<div class="tabs"><span>Skill</span></div>` + header(esc(name), `${entries.filter(e => statusRank(e) === 0).length} in use · ${entries.filter(e => statusRank(e) === 1).length} unlocked but not used yet · ${entries.filter(e => !e.unlocked).length} locked (as the game shows them)`) + statusLegend + `
   <table class="infobox"><caption>${esc(name)}</caption>${Object.entries(s.by).map(([p, x]) => `<tr><th>${who(p)}</th><td>Level ${x.level}${x.levelCap ? ` / ${x.levelCap}` : ""}<div class="bar"><i style="width:${Math.min(100, 100 * x.level / (x.levelCap || 99))}%"></i></div></td></tr>`).join("") || "<tr><td class='empty'>No levels yet</td></tr>"}</table>
-  ${Object.entries(byKind).map(([k, list]) => `<h2>${esc(k)}</h2>${table(list)}`).join("") || `<p class="empty">Nothing yet.</p>`}
+  ${nowSection(name)}${Object.entries(byKind).map(([k, list]) => `<h2>${esc(k)}</h2>${table(list)}`).join("") || `<p class="empty">Nothing yet.</p>`}
   ${statTotals(name, `Our ${name} stats`)}${notesBox(`skill-${name}`)}<div class="catbox"><b>Categories:</b> <a href="#/skills">Skills</a></div>`;
 }
 
