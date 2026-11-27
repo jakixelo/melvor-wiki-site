@@ -197,6 +197,7 @@ function build() {
   W.seen = seen;
 
   Object.assign(W, { items, names, monsters, acts, areas, skills, world, uses, feed: feed.sort((a, b) => String(b.when).localeCompare(String(a.when))) });
+  markUsed();
   buildCategories();
   buildEffects();
 }
@@ -232,6 +233,43 @@ function buildEffects() {
   W.effects = effects;
 }
 const effectLink = t => `<a href="#/effect/${enc(effectKey(t))}">${esc(t)}</a>`;
+
+// Unlocked is not the same as used: e.usedBy = players who have actually done it. Evidence, per player:
+// a game statistic about this exact thing (animals bought, crops harvested, courses run, studied, trapped...),
+// the mod's own activity log, or — for skills without per-recipe statistics — items gained in that skill
+// that this spot/recipe produces.
+function markUsed() {
+  const evidence = {};
+  for (const [p, d] of Object.entries(W.players)) {
+    const ids = new Set(), gained = {};
+    for (const s of Object.values(d.stats || {})) {
+      if (!s.values) continue;
+      for (const [k, v] of Object.entries(s.values)) if (v > 0) ids.add(k);
+      if (/^Gained from /.test(s.name)) for (const [k, v] of Object.entries(s.values)) if (v > 0) (gained[s.skill] ??= new Set()).add(k);
+    }
+    evidence[p] = { ids, gained };
+  }
+  for (const e of Object.values(W.world)) {
+    e.usedBy = [];
+    if (!e.unlocked) continue;
+    const gives = e.data ? itemRefs(e).filter(r => r.role === "gives").map(r => r.id) : [];
+    for (const p of e.unlockedBy) {
+      const ev = evidence[p];
+      const byStat = ev?.ids.has(e.id);
+      const byAct = Object.values(W.acts).some(a => a.skill === e.skill && a.name === e.name && a.by[p]);
+      const byGain = /Recipe$/.test(e.kind) && gives.some(i => ev?.gained[e.skill]?.has(i));
+      if (byStat || byAct || byGain) e.usedBy.push(p);
+    }
+  }
+}
+// Status of an unlocked thing per player: solid = used, dashed = unlocked but not used yet.
+function statusCell(e) {
+  if (!e.unlocked) return reqHtml(e);
+  return e.unlockedBy.map(p => e.usedBy?.includes(p) ? who(p) : `<span class="who idle" style="color:${pColor(p)}" title="Unlocked, not used yet">${esc(p)}</span>`).join("");
+}
+const statusRank = e => !e.unlocked ? 2 : e.usedBy?.length ? 0 : 1;
+const STATUS_LABEL = ["In use", "Unlocked — not used yet", "Locked"];
+const statusLegend = `<p class="k" style="font-size:13px">${who("player")} = uses it · <span class="who idle">player</span> = unlocked, not used yet · 🔒 = locked (only the requirement is shown, like in game)</p>`;
 
 // Walks one game object and lists every item it mentions, with the role (gives / needs) and the chance.
 function itemRefs(entry) {
@@ -679,7 +717,7 @@ function entryPage(id) {
     ${e.reqs.length ? `<tr><th>Requires</th><td>${reqHtml(e)}</td></tr>` : ""}
     ${d.Darkness ? `<tr><th>Darkness</th><td><span class="dark">${d.Darkness}</span> — <a href="#/light">needs light</a></td></tr>` : ""}
     ${primitiveRows(d, ["Darkness", "HasProgress"])}
-    <tr><th>Unlocked by</th><td>${e.unlockedBy.map(who).join(" ") || "<span class='k'>nobody yet</span>"}</td></tr>
+    <tr><th>Unlocked by</th><td>${statusCell(e) || "<span class='k'>nobody yet</span>"}</td></tr>
   </table>
   ${e.unlocked ? "" : `<div class="msg">🔒 <b>Locked.</b> The game shows this but nobody has unlocked it yet. Requirements: ${reqHtml(e)}</div>`}
   ${d.Description ? `<p><i>${esc(cleanText(d.Description))}</i></p>` : ""}
@@ -745,16 +783,18 @@ function skillPage(name) {
   const entries = Object.values(W.world).filter(e => e.skill === name && !NOISE_KINDS.has(e.kind));
   const byKind = {}; entries.forEach(e => (byKind[KIND_LABEL[e.kind] || human(e.kind)] ??= []).push(e));
   const table = list => {
-    list.sort((a, b) => (levelOf(a) ?? 0) - (levelOf(b) ?? 0) || a.name.localeCompare(b.name));
+    // In use first, then unlocked-but-not-used, then locked — each part with its own heading row.
+    list.sort((a, b) => statusRank(a) - statusRank(b) || (levelOf(a) ?? 0) - (levelOf(b) ?? 0) || a.name.localeCompare(b.name));
     const groups = {}; list.forEach(e => (groups[e.category || ""] ??= []).push(e));
-    return Object.entries(groups).map(([g, es]) => `${g ? `<h3>${esc(g)}</h3>` : ""}<table class="wt sortable"><tr><th>Name</th><th class="n">Level</th><th class="n">XP</th><th>Gives</th><th>Needs</th><th>Status</th></tr>${es.map(e => {
+    return Object.entries(groups).map(([g, es]) => `${g ? `<h3>${esc(g)}</h3>` : ""}<table class="wt"><tr><th>Name</th><th class="n">Level</th><th class="n">XP</th><th>Gives</th><th>Needs</th><th>Status</th></tr>${es.map((e, i) => {
       const refs = e.data ? itemRefs(e) : [];
       const gives = [...new Map(refs.filter(r => r.role === "gives").map(r => [r.id, r])).values()];
       const needs = [...new Map(refs.filter(r => r.role === "needs").map(r => [r.id, r])).values()];
-      return `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td class="n">${levelOf(e) ?? ""}</td><td class="n">${e.data?.BaseExperience ?? ""}</td><td>${gives.slice(0, 5).map(r => itemLink(r.id)).join(", ")}${gives.length > 5 ? ` <span class="k">+${gives.length - 5}</span>` : ""}</td><td>${needs.slice(0, 4).map(r => `${itemLink(r.id)}${r.qty && r.qty !== 1 ? ` ×${r.qty}` : ""}`).join(", ")}</td><td>${e.unlocked ? e.unlockedBy.map(who).join("") : reqHtml(e)}</td></tr>`;
+      const sep = i === 0 || statusRank(es[i - 1]) !== statusRank(e) ? `<tr class="sep"><td colspan="6">${STATUS_LABEL[statusRank(e)]} <span class="k">(${es.filter(x => statusRank(x) === statusRank(e)).length})</span></td></tr>` : "";
+      return `${sep}<tr class="${e.unlocked ? statusRank(e) === 1 ? "idle" : "" : "locked"}"><td>${entryLink(e.id)}</td><td class="n">${levelOf(e) ?? ""}</td><td class="n">${e.data?.BaseExperience ?? ""}</td><td>${gives.slice(0, 5).map(r => itemLink(r.id)).join(", ")}${gives.length > 5 ? ` <span class="k">+${gives.length - 5}</span>` : ""}</td><td>${needs.slice(0, 4).map(r => `${itemLink(r.id)}${r.qty && r.qty !== 1 ? ` ×${r.qty}` : ""}`).join(", ")}</td><td>${statusCell(e)}</td></tr>`;
     }).join("")}</table>`).join("");
   };
-  return `<div class="tabs"><span>Skill</span></div>` + header(esc(name), `${entries.filter(e => e.unlocked).length} unlocked · ${entries.filter(e => !e.unlocked).length} locked (as the game shows them)`) + `
+  return `<div class="tabs"><span>Skill</span></div>` + header(esc(name), `${entries.filter(e => statusRank(e) === 0).length} in use · ${entries.filter(e => statusRank(e) === 1).length} unlocked but not used yet · ${entries.filter(e => !e.unlocked).length} locked (as the game shows them)`) + statusLegend + `
   <table class="infobox"><caption>${esc(name)}</caption>${Object.entries(s.by).map(([p, x]) => `<tr><th>${who(p)}</th><td>Level ${x.level}${x.levelCap ? ` / ${x.levelCap}` : ""}<div class="bar"><i style="width:${Math.min(100, 100 * x.level / (x.levelCap || 99))}%"></i></div></td></tr>`).join("") || "<tr><td class='empty'>No levels yet</td></tr>"}</table>
   ${Object.entries(byKind).map(([k, list]) => `<h2>${esc(k)}</h2>${table(list)}`).join("") || `<p class="empty">Nothing yet.</p>`}
   ${statTotals(name, `Our ${name} stats`)}${notesBox(`skill-${name}`)}<div class="catbox"><b>Categories:</b> <a href="#/skills">Skills</a></div>`;
@@ -788,7 +828,7 @@ function monstersPage() {
 }
 function areasPage() {
   const list = Object.values(W.world).filter(e => ["CombatArea", "Dungeon"].includes(e.kind)).sort((a, b) => (a.kind.localeCompare(b.kind)) || a.name.localeCompare(b.name));
-  return header("Areas & dungeons") + `<table class="wt sortable"><tr><th>Name</th><th>Type</th><th>Difficulty</th><th class="n">Darkness</th><th>Status</th></tr>${list.map(e => `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td>${e.kind === "Dungeon" ? "Dungeon" : "Area"}</td><td>${e.data?.Difficulty ? val(e.data.Difficulty) : ""}</td><td class="n">${e.data?.Darkness ? `<span class="dark">${e.data.Darkness}</span>` : ""}</td><td>${e.unlocked ? e.unlockedBy.map(who).join("") : reqHtml(e)}</td></tr>`).join("")}</table>`;
+  return header("Areas & dungeons") + `<table class="wt sortable"><tr><th>Name</th><th>Type</th><th>Difficulty</th><th class="n">Darkness</th><th>Status</th></tr>${list.map(e => `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td>${e.kind === "Dungeon" ? "Dungeon" : "Area"}</td><td>${e.data?.Difficulty ? val(e.data.Difficulty) : ""}</td><td class="n">${e.data?.Darkness ? `<span class="dark">${e.data.Darkness}</span>` : ""}</td><td>${statusCell(e)}</td></tr>`).join("")}</table>`;
 }
 function lightPage() {
   const dark = Object.values(W.world).filter(e => e.data?.Darkness > 0).sort((a, b) => a.data.Darkness - b.data.Darkness);
@@ -806,7 +846,7 @@ function lightPage() {
 }
 function questsPage() {
   const list = Object.values(W.world).filter(e => e.kind === "Quest").sort((a, b) => (a.data?.Category?.name || "").localeCompare(b.data?.Category?.name || "") || a.name.localeCompare(b.name));
-  return header("Quests") + `<table class="wt sortable"><tr><th>Quest</th><th>Act</th><th>Status</th></tr>${list.map(e => `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td>${e.data?.Category ? val(e.data.Category) : ""}</td><td>${e.unlocked ? e.unlockedBy.map(who).join("") : reqHtml(e)}</td></tr>`).join("")}</table>`;
+  return header("Quests") + `<table class="wt sortable"><tr><th>Quest</th><th>Act</th><th>Status</th></tr>${list.map(e => `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td>${e.data?.Category ? val(e.data.Category) : ""}</td><td>${statusCell(e)}</td></tr>`).join("")}</table>`;
 }
 function skillsPage() {
   const ps = Object.keys(W.players);
