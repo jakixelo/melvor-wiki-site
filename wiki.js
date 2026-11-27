@@ -387,6 +387,46 @@ const primitiveRows = (data, skip = []) => Object.entries(data || {}).filter(([k
   .map(([k, x]) => `<tr><th>${esc(human(k))}</th><td>${val(x, 0, k)}</td></tr>`).join("");
 const rawBox = o => o ? `<details class="raw"><summary>All game data</summary>${val(o)}</details>` : "";
 const foundBy = by => Object.entries(by).sort((a, b) => String(a[1].firstSeen).localeCompare(String(b[1].firstSeen))).map(([p, x]) => `${who(p)} <span class="k">${date(x.firstSeen)}</span>`).join(" ");
+// ------------------------------------------------------------------ the game's lifetime statistics, per player
+// d.stats[statId] = { name, skill, values: { thingId: n } } or { name, skill, value: n } — from each player's mod.
+const statPlayers = () => (CFG.players || []).filter(p => W.players[p]);
+const isTime = name => /\bTime\b|Playtime|Spent Alive/i.test(name);
+const NOT_A_STAT = /Creation Date|Character Age/i;
+function fmtStat(name, v) {
+  if (v == null) return "<span class='k'>—</span>";
+  if (isTime(name)) { const h = v / 3600000; return h >= 1 ? `${h >= 100 ? fmt(Math.round(h)) : h.toFixed(1)} h` : `${Math.round(v / 60000)} min`; }
+  return fmt(Math.round(v * 100) / 100);
+}
+// Every per-thing statistic that mentions this id (a monster, an item, a spot...), one column per player.
+function statTableFor(id, title = "Stats") {
+  const ps = statPlayers(), rows = {};
+  for (const p of ps) for (const [sid, s] of Object.entries(W.players[p].stats || {})) {
+    if (!s.values || s.values[id] == null || NOT_A_STAT.test(s.name)) continue;
+    (rows[sid] ??= { name: s.name, skill: s.skill, by: {} }).by[p] = s.values[id];
+  }
+  const list = Object.values(rows).sort((a, b) => a.skill.localeCompare(b.skill) || a.name.localeCompare(b.name));
+  if (!list.length) return "";
+  return `<h2>${esc(title)}</h2><table class="wt sortable"><tr><th>Statistic</th><th>Skill</th>${ps.map(p => `<th class="n">${who(p)}</th>`).join("")}</tr>${list.map(r => {
+    const best = Math.max(...ps.map(p => r.by[p] ?? -Infinity));
+    return `<tr><td>${esc(r.name)}</td><td class="k">${esc(r.skill)}</td>${ps.map(p => `<td class="n" ${r.by[p] === best && ps.length > 1 ? "style='font-weight:700'" : ""}>${r.by[p] == null ? "<span class='k'>—</span>" : fmtStat(r.name, r.by[p])}</td>`).join("")}</tr>`;
+  }).join("")}</table><p class="k" style="font-size:13px">Lifetime numbers from the game's own statistics. — = not done yet.</p>`;
+}
+// Single-number statistics of one skill/system (or all), compared across players.
+function statTotals(skill, title = "Stats") {
+  const ps = statPlayers(), rows = {};
+  for (const p of ps) for (const [sid, s] of Object.entries(W.players[p].stats || {})) {
+    if (s.value == null || NOT_A_STAT.test(s.name) || (skill && s.skill !== skill)) continue;
+    (rows[sid] ??= { name: s.name, skill: s.skill, by: {} }).by[p] = s.value;
+  }
+  const list = Object.values(rows).filter(r => !/Time Spent Online/.test(r.name)).sort((a, b) => a.skill.localeCompare(b.skill) || a.name.localeCompare(b.name));
+  if (!list.length) return "";
+  return `<h2>${esc(title)}</h2><table class="wt sortable"><tr><th>Statistic</th>${skill ? "" : "<th>Skill</th>"}${ps.map(p => `<th class="n">${who(p)}</th>`).join("")}</tr>${list.map(r => {
+    const best = Math.max(...ps.map(p => r.by[p] ?? -Infinity));
+    return `<tr><td>${esc(r.name)}</td>${skill ? "" : `<td class="k">${esc(r.skill)}</td>`}${ps.map(p => `<td class="n" ${r.by[p] === best && ps.length > 1 ? "style='font-weight:700'" : ""}>${fmtStat(r.name, r.by[p])}</td>`).join("")}</tr>`;
+  }).join("")}</table>`;
+}
+const statValue = (p, re, skill) => { for (const s of Object.values(W.players[p]?.stats || {})) if (s.value != null && re.test(s.name) && (!skill || s.skill === skill)) return s.value; return null; };
+
 // ------------------------------------------------------------------ who discovered what
 // Items: found (in the bank, with date) or spotted (listed in a menu the player has unlocked, with date and where).
 function discovery(id) {
@@ -405,7 +445,8 @@ function whoShort(id) {
 // Monsters: fought (kills or Completion Log), or visible in an area/dungeon the player has unlocked.
 function monsterDiscovery(id) {
   const rows = [], m = W.monsters[id], fought = new Set();
-  for (const [p, x] of Object.entries(m?.by || {})) if (x.kills || x.completed) { fought.add(p); rows.push({ p, how: "Fought it", kills: x.kills || 0, where: x.completed ? `first fought ${x.firstSeen ? date(x.firstSeen) : "before tracking"}` : "" }); }
+  const lifetimeKills = p => { for (const s of Object.values(W.players[p]?.stats || {})) if (s.name === "Times Killed" && s.values?.[id] != null) return s.values[id]; return null; };
+  for (const [p, x] of Object.entries(m?.by || {})) if (x.kills || x.completed) { fought.add(p); rows.push({ p, how: "Fought it", kills: lifetimeKills(p) ?? (x.kills || null), where: x.completed ? `first fought ${x.firstSeen ? date(x.firstSeen) : "before tracking"}` : "" }); }
   const areas = Object.values(W.world).filter(a => a.unlocked && ["CombatArea", "Dungeon"].includes(a.kind) && JSON.stringify(a.data || {}).includes(`"$ref":"${id}"`));
   for (const p of new Set(areas.flatMap(a => a.unlockedBy))) if (!fought.has(p))
     rows.push({ p, how: "Can see it", kills: null, where: `in ${areas.filter(a => a.unlockedBy.includes(p)).map(a => entryLink(a.id)).join(", ")}` });
@@ -471,12 +512,71 @@ function mainPage() {
   const unlocked = Object.values(W.world).filter(e => e.unlocked && !NOISE_KINDS.has(e.kind)).length;
   return header(esc(CFG.title || "Melvor Tracker"), `A wiki of everything <b>we</b> have discovered — written automatically while we play.`) + `
   <div class="stats"><div><b>${n(W.items)}</b><span>items found</span></div><div><b>${W.visibleEnemies.size}</b><span>monsters seen</span></div><div><b>${unlocked}</b><span>spots &amp; recipes unlocked</span></div><div><b>${Object.values(W.world).filter(e => e.kind === "Quest").length}</b><span>quests known</span></div><div><b>${Object.keys(W.players).length}</b><span>players reporting</span></div></div>
+  ${groupOverview()}
+  ${newDiscoveries()}
+  <h2>Browse</h2>
   <div class="portal">
     <section><h3>Skills</h3><ul>${Object.keys(W.skills).sort().map(s => `<li>${skillLink(s)}</li>`).join("") || "<li class='empty'>none yet</li>"}</ul></section>
     <section><h3>Combat</h3><ul><li><a href="#/monsters">Monsters</a></li><li><a href="#/areas">Areas &amp; dungeons</a></li><li><a href="#/light">Darkness &amp; light</a></li><li><a href="#/quests">Quests</a></li></ul></section>
     ${Object.entries(groups).sort((a, b) => (order.indexOf(a[0]) + 99) % 99 - (order.indexOf(b[0]) + 99) % 99).map(([g, cs]) => `<section><h3>${esc(g)}</h3><ul>${cs.sort((a, b) => a.name.localeCompare(b.name)).map(c => `<li>${catLink(c.name)} <span class="k">(${c.items.size})</span></li>`).join("")}</ul></section>`).join("")}
-  </div>
-  <h2>Latest discoveries</h2>${feedList(W.feed.slice(0, 15))}<p><a href="#/recent">More recent changes →</a></p>`;
+  </div>`;
+}
+
+// ------------------------------------------------------------------ main page: the group and what's new
+function groupOverview() {
+  const ps = statPlayers();
+  if (!ps.length) return "";
+  const card = p => {
+    const d = W.players[p];
+    const lvl = statValue(p, /^Total Skill Level$/) ?? Object.values(d.skills || {}).reduce((t, s) => t + s.level, 0);
+    const kills = statValue(p, /^Total Enemies Killed$/);
+    const play = statValue(p, /^Total Playtime$/);
+    const comp = d.completion?.ItemCompletion;
+    const found = Object.keys(d.items || {}).length;
+    return `<div class="pcard" style="--pc:${pColor(p)}"><div class="ph-row">${who(p)}<span class="k">${esc(d.character || "")}</span><span class="k" style="margin-left:auto">${ago(d.updated)}</span></div>
+      <div class="pgrid"><div><b>${fmt(lvl)}</b><span>total level</span></div><div><b>${fmt(found)}</b><span>items found</span></div><div><b>${kills != null ? fmt(kills) : "—"}</b><span>monsters killed</span></div><div><b>${play != null ? fmtStat("Playtime", play) : "—"}</b><span>played</span></div></div>
+      ${comp != null ? `<div class="k" style="font-size:12px;margin-top:6px">Item completion ${pct(comp)}</div><div class="bar"><i style="width:${comp * 100}%;background:${pColor(p)}"></i></div>` : ""}</div>`;
+  };
+  return `<h2>The group</h2><div class="pcards">${ps.map(card).join("")}</div>`;
+}
+
+// What kind of thing a discovery is, for the "New discoveries" section.
+function discoveryGroup(f) {
+  if (f.type === "monster") return "Monsters";
+  if (f.type === "activity" || f.type === "area") return "Places & activities";
+  const it = W.items[f.id] || W.seen?.[f.id];
+  const caps = (it?.details?.Capabilities || []).map(c => typeof c === "string" ? c : c?.$type || "");
+  const slot = (it?.details?.Capabilities || []).map(c => c?.FitsInSlot?.name || "").join(" ");
+  if (caps.some(c => /^(Weapon|Equipment)Capability/.test(c))) return "Weapons & armour";
+  if (/Potion/.test(slot)) return "Potions";
+  if (caps.some(c => /^ToolbeltCapability/.test(c))) return "Tools & toolbelt";
+  if (caps.some(c => /^FoodCapability/.test(c))) return "Food";
+  if (caps.some(c => /^OpenableCapability/.test(c))) return "Chests & loot";
+  return "Resources & materials";
+}
+const GROUP_ORDER = ["Weapons & armour", "Tools & toolbelt", "Potions", "Food", "Chests & loot", "Resources & materials", "Monsters", "Places & activities"];
+const GROUP_ICON = { "Weapons & armour": "⚔", "Tools & toolbelt": "🧰", "Potions": "⚗", "Food": "🍖", "Chests & loot": "🎁", "Resources & materials": "⛏", "Monsters": "👹", "Places & activities": "🗺" };
+
+function newDiscoveries() {
+  // The last 7 days; if it has been quiet, the latest 60 discoveries.
+  const week = Date.now() - 7 * 86400000;
+  let recent = W.feed.filter(f => new Date(f.when) >= week), latest = false;
+  if (recent.length < 10) { recent = W.feed.slice(0, 60); latest = true; }
+  const found = recent.filter(f => f.type !== "seen"), spotted = recent.filter(f => f.type === "seen");
+  const groups = {};
+  for (const f of found) (groups[discoveryGroup(f)] ??= []).push(f);
+  const chip = f => {
+    const link = f.type === "item" || f.type === "seen" ? itemLink(f.id) : f.type === "monster" ? monsterLink(f.id) : f.type === "activity" ? actLink(f.id) : esc(f.name);
+    return `<li>${link}<span class="meta">${who(f.p)} ${ago(f.when)}</span></li>`;
+  };
+  const card = (title, list, icon) => {
+    // One line per thing (first discoverer), newest first.
+    const uniq = [...new Map(list.map(f => [f.type + f.id, f])).values()];
+    return `<section class="dcard"><h3><span class="di">${icon}</span>${esc(title)} <span class="k">${uniq.length}</span></h3><ul>${uniq.slice(0, 8).map(chip).join("")}</ul>${uniq.length > 8 ? `<a class="more" href="#/recent">+${uniq.length - 8} more</a>` : ""}</section>`;
+  };
+  const cards = GROUP_ORDER.filter(g => groups[g]?.length).map(g => card(g, groups[g], GROUP_ICON[g]));
+  if (spotted.length) cards.push(card("Spotted, not found yet", spotted, "👁"));
+  return `<h2>New discoveries</h2><p class="tagline">${latest ? "The latest finds" : "Found in the last 7 days"}, by kind. <a href="#/recent">All recent changes →</a></p>${cards.length ? `<div class="dgrid">${cards.join("")}</div>` : `<p class="empty">Nothing yet — play a bit, the mod uploads every few minutes.</p>`}`;
 }
 
 function feedList(list) {
@@ -515,7 +615,7 @@ function itemPage(id) {
   ${sources.length ? `<h3>Arrived in our banks while</h3><ul>${sources.map(s => { const k = s.replace(": ", "|"); return `<li>${W.acts[k] ? actLink(k, s) : esc(s === "Other" ? "Other (shop, chests, farming, rewards…)" : s)}</li>`; }).join("")}</ul>` : ""}
   ${!gives.length && !drops.length && !sources.length ? `<p class="empty">Not recorded yet.</p>` : ""}
   ${needs.length ? `<h2>Used for</h2><table class="wt sortable"><tr><th>Recipe / activity</th><th>Skill</th><th class="n">Qty</th><th>Makes</th></tr>${needs.map(u => { const e = W.world[u.entry]; return `<tr class="${e.unlocked ? "" : "locked"}"><td>${entryLink(e.id)}</td><td>${skillLink(e.skill)}</td><td class="n">${esc(u.qty ?? "")}</td><td>${itemRefs(e).filter(r => r.role === "gives").slice(0, 4).map(r => itemLink(r.id)).join(", ")}</td></tr>`; }).join("")}</table>` : ""}
-  ${discoveryTable(id)}
+  ${statTableFor(id, "Our stats")}${discoveryTable(id)}
   ${notesBox(`item-${id}`)}${it ? catBox(it.cats, it.effects) : ""}`;
 }
 function skillTagRows(d) {
@@ -589,7 +689,7 @@ function entryPage(id) {
   ${needs.length ? `<h2>Needs</h2>${refTable(needs, e)}` : ""}
   ${enemies.length ? `<h2>Monsters</h2><ul class="cols">${enemies.map(m => `<li>${monsterLink(m)}</li>`).join("")}</ul>` : ""}
   ${e.kind === "Quest" && d.Steps ? `<h2>Steps</h2><ol>${d.Steps.map(s => `<li>${val(s, 1)}</li>`).join("")}</ol>` : ""}
-  ${mine.length ? `<h2>What we actually got</h2>${mine.map(a => `<table class="wt sortable"><tr><th>Item</th><th class="n">Total received</th></tr>${Object.entries(a.outputs).sort((x, y) => y[1] - x[1]).map(([i, q]) => `<tr><td>${itemLink(i)}</td><td class="n">${fmt(q)}</td></tr>`).join("")}</table>`).join("")}` : ""}
+  ${statTableFor(id, "Our stats")}${mine.length ? `<h2>What we actually got</h2>${mine.map(a => `<table class="wt sortable"><tr><th>Item</th><th class="n">Total received</th></tr>${Object.entries(a.outputs).sort((x, y) => y[1] - x[1]).map(([i, q]) => `<tr><td>${itemLink(i)}</td><td class="n">${fmt(q)}</td></tr>`).join("")}</table>`).join("")}` : ""}
   ${notesBox(`w-${id}`)}${e.unlocked ? rawBox(d) : ""}<div class="catbox"><b>Categories:</b> ${["Combat", "Quests"].includes(e.skill) ? esc(e.skill) : skillLink(e.skill)} ${esc(kindLabel)}</div>`;
 }
 function refTable(refs, e) {
@@ -628,7 +728,7 @@ function monsterPage(id) {
   ${seen.length ? `<h3>Drops we received</h3><table class="wt sortable"><tr><th>Item</th><th class="n">Received</th><th class="n">Per kill</th></tr>${seen.map(([i, q]) => `<tr><td>${itemLink(i)}</td><td class="n">${fmt(q)}</td><td class="n">${(q / Math.max(1, m.kills)).toFixed(3)}</td></tr>`).join("")}</table>` : ""}
   ${d.Attacks?.length ? `<h2>Attacks</h2>${val(d.Attacks)}` : ""}
   ${d.Passives?.length ? `<h2>Passives</h2>${val(d.Passives)}` : ""}
-  <h2>Discovered by</h2><table class="wt"><tr><th>Player</th><th>How</th><th class="n">Kills tracked</th><th>Details</th></tr>${monsterDiscovery(id).map(x => `<tr><td>${who(x.p)}</td><td>${x.how}</td><td class="n">${x.kills != null ? fmt(x.kills) : ""}</td><td>${x.where}</td></tr>`).join("")}</table>
+  ${statTableFor(id, "Our stats")}<h2>Discovered by</h2><table class="wt"><tr><th>Player</th><th>How</th><th class="n">Kills</th><th>Details</th></tr>${monsterDiscovery(id).map(x => `<tr><td>${who(x.p)}</td><td>${x.how}</td><td class="n">${x.kills != null ? fmt(x.kills) : ""}</td><td>${x.where}</td></tr>`).join("")}</table>
   ${notesBox(`monster-${id}`)}<div class="catbox"><b>Categories:</b> <a href="#/monsters">Monsters</a></div>`;
 }
 
@@ -657,7 +757,7 @@ function skillPage(name) {
   return `<div class="tabs"><span>Skill</span></div>` + header(esc(name), `${entries.filter(e => e.unlocked).length} unlocked · ${entries.filter(e => !e.unlocked).length} locked (as the game shows them)`) + `
   <table class="infobox"><caption>${esc(name)}</caption>${Object.entries(s.by).map(([p, x]) => `<tr><th>${who(p)}</th><td>Level ${x.level}${x.levelCap ? ` / ${x.levelCap}` : ""}<div class="bar"><i style="width:${Math.min(100, 100 * x.level / (x.levelCap || 99))}%"></i></div></td></tr>`).join("") || "<tr><td class='empty'>No levels yet</td></tr>"}</table>
   ${Object.entries(byKind).map(([k, list]) => `<h2>${esc(k)}</h2>${table(list)}`).join("") || `<p class="empty">Nothing yet.</p>`}
-  ${notesBox(`skill-${name}`)}<div class="catbox"><b>Categories:</b> <a href="#/skills">Skills</a></div>`;
+  ${statTotals(name, `Our ${name} stats`)}${notesBox(`skill-${name}`)}<div class="catbox"><b>Categories:</b> <a href="#/skills">Skills</a></div>`;
 }
 
 function categoryPage(name) {
@@ -717,7 +817,7 @@ function skillsPage() {
 function playersPage() {
   const label = { ItemCompletion: "Items", EnemyCompletion: "Monsters", SkillCompletion: "Skills", QuestsCompletion: "Quests", PetsCompletion: "Pets", MasteryGuildCompletion: "Mastery guild" };
   return header("Players") + Object.entries(W.players).map(([p, d]) => `<h2>${who(p)} ${esc(d.character)}</h2><p>${Object.keys(d.items || {}).length} items · ${Object.values(d.monsters || {}).filter(m => m.completed || m.kills).length} monsters · last update ${ago(d.updated)}</p>
-    ${d.completion && Object.keys(d.completion).length ? `<table class="wt">${Object.entries(d.completion).map(([k, v]) => `<tr><th>${esc(label[k] || human(k))}</th><td class="n">${pct(v)}</td><td style="width:200px"><div class="bar"><i style="width:${v * 100}%"></i></div></td></tr>`).join("")}</table>` : ""}`).join("") + skillsPage().replace(/^<h1>.*?<\/h1>/, "<h2>Levels</h2>");
+    ${d.completion && Object.keys(d.completion).length ? `<table class="wt">${Object.entries(d.completion).map(([k, v]) => `<tr><th>${esc(label[k] || human(k))}</th><td class="n">${pct(v)}</td><td style="width:200px"><div class="bar"><i style="width:${v * 100}%"></i></div></td></tr>`).join("")}</table>` : ""}`).join("") + skillsPage().replace(/^<h1>.*?<\/h1>/, "<h2>Levels</h2>") + statTotals(null, "All stats compared");
 }
 function effectsPage() {
   const list = Object.values(W.effects).sort((a, b) => a.name.localeCompare(b.name));
