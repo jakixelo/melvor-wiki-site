@@ -11,6 +11,7 @@ const fmt = n => Number(n || 0).toLocaleString();
 const pct = x => x == null ? "" : x >= 0.995 ? "100%" : x >= 0.1 ? `${(x * 100).toFixed(1).replace(/\.0$/, "")}%` : x >= 0.001 ? `${(x * 100).toFixed(2)}%` : `${+(x * 100).toPrecision(2)}%`;
 const secs = ms => `${+(ms / 1000).toFixed(2)}s`;
 const ago = d => { if (!d) return ""; const s = (Date.now() - new Date(d)) / 1000; if (s < 60) return "just now"; if (s < 3600) return Math.floor(s / 60) + " min ago"; if (s < 86400) return Math.floor(s / 3600) + " h ago"; return Math.floor(s / 86400) + " d ago"; };
+const dur = ms => { const m = Math.floor(Math.max(0, ms) / 60000); if (m < 1) return "<1 min"; if (m < 60) return m + " min"; const h = Math.floor(m / 60); if (h < 24) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`; return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${Math.floor(h / 24)} d`; };
 const date = d => d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
 const pColor = p => `var(--p${Math.max(0, (CFG.players || []).indexOf(p)) % 5})`;
 const who = p => `<span class="who" style="color:${pColor(p)}">${esc(p)}</span>`;
@@ -582,9 +583,17 @@ function mainPage() {
 const nowAsOf = d => d?.updated ? `<span class="k">as of ${ago(d.updated)}</span>` : "";
 const PLOT_STATE = { Growing: "growing", Grown: "ready to harvest", Regrowing: "regrowing", Empty: "empty", ProvidingBonuses: "giving bonuses", Locked: "locked" };
 function nowLink(id, name) { return id && W.world[id]?.unlocked ? entryLink(id, name) : esc(name || ""); }
+// How long an action has run: up to now while the player's mod is still pushing, else up to its last upload
+// (the game was probably closed then).
+function nowSinceHtml(d, a) {
+  if (!a.since) return "";
+  const last = d.updated ? new Date(d.updated) : null;
+  const end = !last || Date.now() - last < 10 * 60000 ? Date.now() : last;
+  return ` <span class="k" title="since ${esc(new Date(a.since).toLocaleString())}">· for ${dur(end - new Date(a.since))}</span>`;
+}
 function nowActionsHtml(d) {
   const acts = d?.now?.actions || [];
-  return acts.length ? acts.map(a => `<b>${W.skills[a.skill] ? skillLink(a.skill) : esc(a.skill)}</b>${a.target ? ` — ${nowLink(a.targetId, a.target)}` : ""}`).join(", ") : "<span class='k'>idle</span>";
+  return acts.length ? acts.map(a => `<b>${W.skills[a.skill] ? skillLink(a.skill) : esc(a.skill)}</b>${a.target ? ` — ${nowLink(a.targetId, a.target)}` : ""}${nowSinceHtml(d, a)}`).join(", ") : "<span class='k'>idle</span>";
 }
 function nowFarmingSummary(d) {
   const plots = d?.now?.plots || []; if (!plots.length) return "";
