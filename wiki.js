@@ -646,8 +646,53 @@ function groupOverview() {
       <div class="pgrid"><div><b>${fmt(lvl)}</b><span>total level</span></div><div><b>${fmt(found)}</b><span>items found</span></div><div><b>${kills != null ? fmt(kills) : "—"}</b><span>monsters killed</span></div><div title="The game's own Total Playtime: time since the character was created, including offline progress — not the same as Steam's playtime"><b>${play != null ? fmtStat("Playtime", play) : "—"}</b><span>in-game time (incl. offline)</span></div></div>
       ${comp != null ? `<div class="k" style="font-size:12px;margin-top:6px">Item completion ${pct(comp)}</div><div class="bar"><i style="width:${comp * 100}%;background:${pColor(p)}"></i></div>` : ""}</div>`;
   };
-  return `<h2>The group</h2><div class="pcards">${ps.map(card).join("")}</div>`;
+  return `<h2>The group</h2><div class="pcards">${ps.map(card).join("")}</div>${loadoutsOverview(ps)}`;
 }
+
+// ------------------------------------------------------------------ main page: combat loadouts (mod 0.7.0+)
+// Each player's unlocked loadouts, laid out like the game's equipment grid. Page buttons switch between loadouts.
+const loSel = {};   // player → index of the loadout shown (survives a refresh)
+function gearTile(s) {
+  const pos = `grid-column:${s.x + 1};grid-row:${s.y + 1}`;
+  if (s.locked) return `<span class="gt locked" style="${pos}" title="Locked">🔒</span>`;
+  if (!s.itemId) return `<span class="gt empty" style="${pos}" title="${esc(s.slot)}: empty"></span>`;
+  const name = W.items[s.itemId]?.name || s.item || W.names[s.itemId] || s.itemId;
+  const pic = W.icons[s.itemId] ? `<img alt="" src="${W.icons[s.itemId]}">` : `<b>${esc(name[0] || "?")}</b>`;
+  // Quantity -1: the slot is taken up by an item in another slot (a 2H weapon fills the offhand too).
+  const taken = s.quantity < 0;
+  return `<a class="gt${taken ? " taken" : ""}" style="${pos}" href="#/item/${enc(s.itemId)}" title="${esc(s.slot)}: ${esc(name)}${taken ? " (takes up this slot too)" : ""}">${pic}${s.quantity > 1 ? `<i>${fmt(s.quantity)}</i>` : ""}</a>`;
+}
+function gearGrid(slots, cls) {
+  if (!slots?.length) return "";
+  const cols = Math.max(...slots.map(s => s.x)) + 1;
+  return `<div class="ggrid ${cls}" style="grid-template-columns:repeat(${cols},44px)">${slots.map(gearTile).join("")}</div>`;
+}
+function loadoutsOverview(ps) {
+  const withData = ps.filter(p => W.players[p].loadouts?.list?.length);
+  if (!withData.length) return "";
+  const card = p => {
+    const lo = W.players[p].loadouts, list = lo.list;
+    const cur = Math.max(0, list.findIndex(l => l.id === lo.current));
+    const sel = loSel[p] != null && loSel[p] < list.length ? loSel[p] : cur;
+    const pager = list.length > 1 ? `<div class="lpager" role="tablist">${list.map((l, i) => `<button class="lpage${i === sel ? " on" : ""}" data-lo="${esc(p)}" data-i="${i}" role="tab" aria-selected="${i === sel}" title="${esc(l.name)}${i === cur ? " (in use)" : ""}">${i + 1}${i === cur ? "<span class='inuse'></span>" : ""}</button>`).join("")}</div>` : "";
+    const pages = list.map((l, i) => `<div class="lpane" ${i === sel ? "" : "hidden"}>
+        <div class="lname">${esc(l.name)}${i === cur ? ` <span class="pill">in use</span>` : ""}</div>
+        ${gearGrid(l.equipment, "eq")}
+        ${l.toolbelt?.length ? `<div class="lsub">Toolbelt</div>${gearGrid(l.toolbelt, "tb")}` : ""}
+      </div>`).join("");
+    return `<div class="pcard lcard" style="--pc:${pColor(p)}"><div class="ph-row">${who(p)}<span class="k">${esc(W.players[p].character || "")}</span>${pager}</div>${pages}</div>`;
+  };
+  const missing = ps.filter(p => !withData.includes(p));
+  return `<h2>Combat loadouts</h2><div class="pcards">${withData.map(card).join("")}</div>${missing.length ? `<p class="tagline">${missing.map(who).join(" ")} — not shared yet: update the tracker in game (F4 → Settings → Updates).</p>` : ""}`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-lo]"); if (!b) return;
+  const i = +b.dataset.i;
+  loSel[b.dataset.lo] = i;
+  const card = b.closest(".lcard");
+  card.querySelectorAll("[data-lo]").forEach(x => { const on = +x.dataset.i === i; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); });
+  card.querySelectorAll(".lpane").forEach((pane, k) => pane.hidden = k !== i);
+});
 
 // What kind of thing a discovery is, for the "New discoveries" section.
 function discoveryGroup(f) {
