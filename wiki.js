@@ -290,18 +290,23 @@ function itemRefs(entry) {
       return;
     }
     let m = mult;
-    if (typeof v.Chance === "number") m = (m ?? 1) * v.Chance;
+    if (typeof v.Chance === "number" && v.Chance > 0) m = (m ?? 1) * v.Chance;   // 0: worked out elsewhere, not a real 0%
     if (typeof v.Weight === "number" && wsum) m = (m ?? 1) * v.Weight / wsum;
     const qty = v.MinQuantity != null ? (v.MinQuantity === v.MaxQuantity ? v.MinQuantity : `${v.MinQuantity}–${v.MaxQuantity}`) : v.Quantity;
     for (const [k, x] of Object.entries(v)) {
       if (k.startsWith("$")) continue;
       if (x && x.$ref && x.$kind === "Item" && !/Bar ?Item|Requirement|Condition|Display/i.test(k + path)) {
         out.push({ id: x.$ref, name: x.name, path: `${path}.${k}`, role: role(`${path}.${k}`), chance: m, qty: qty ?? null });
-      } else walk(x, `${path}.${k}`, m, 0);
+      } else {
+        const tc = TABLE_CHANCE[k] && typeof v[TABLE_CHANCE[k]] === "number" ? v[TABLE_CHANCE[k]] : null;
+        walk(x, `${path}.${k}`, tc != null ? (m ?? 1) * tc : m, 0);
+      }
     }
   })(entry.data, "", null, 0);
   return out;
 }
+// Tables whose chance sits next to them (same as ItemRefs.TableChance in the mod).
+const TABLE_CHANCE = { CommonDropTable: "BaseCommonLootChance", RareDropTable: "BaseRareLootChance", RandomProducts: "FishChance" };
 const role = path => /Ingredient|Cost|Input|Consum|Seed|Fuel|Log$|Bait|Feed|Food/i.test(path) ? "needs" : "gives";
 
 // ------------------------------------------------------------------ categories
@@ -744,7 +749,7 @@ function itemPage(id) {
   const name = it?.name || W.names[id];
   if (!name) return notFound();
   const uses = W.uses[id] || [];
-  const gives = uses.filter(u => u.role === "gives" && !(W.world[u.entry]?.kind === "Enemy" && !found(id)));
+  const gives = uses.filter(u => u.role === "gives" && !(W.world[u.entry]?.kind === "Enemy" && !found));
   const needs = uses.filter(u => u.role === "needs");
   const d = it?.details || {};
   const drops = Object.entries(it?.droppedBy || {}).sort((a, b) => b[1] - a[1]);
